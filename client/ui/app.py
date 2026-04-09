@@ -15,7 +15,6 @@ from typing import Any, Protocol, cast, runtime_checkable
 
 import httpx
 import structlog
-from pydantic import ValidationError
 from textual.app import App, ComposeResult
 from textual.css.query import NoMatches
 from textual.widgets import Static
@@ -63,6 +62,7 @@ from client.application.websocket_orchestrator import (
     IncomingMessageStoreFailure,
     apply_delivery_ack,
     decrypt_incoming_message,
+    prepare_incoming_payload,
     prepare_incoming_session,
     project_incoming_plaintext,
     send_delivery_ack,
@@ -912,14 +912,13 @@ class IMApp(App):
         )
 
     async def _handle_incoming_message(self, payload: dict) -> None:
-        try:
-            envelope = MessageEnvelope.model_validate(payload)
-        except ValidationError as exc:
-            log.warning("incoming_message_invalid", err=str(exc))
-            return
-
-        # if we haven't established a network client nothing can proceed
-        if self._runtime.client is None:
+        envelope = prepare_incoming_payload(
+            payload=payload,
+            runtime=self._runtime,
+            model_validate_fn=MessageEnvelope.model_validate,
+            log_warning=lambda **kwargs: log.warning(kwargs.pop("event"), **kwargs),
+        )
+        if envelope is None:
             return
 
         conv_id = envelope.conversation_id

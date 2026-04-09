@@ -17,6 +17,7 @@ from client.application.websocket_orchestrator import (
     IncomingSessionPrepared,
     apply_delivery_ack,
     decrypt_incoming_message,
+    prepare_incoming_payload,
     prepare_incoming_session,
     project_incoming_plaintext,
     send_delivery_ack,
@@ -470,6 +471,53 @@ def test_decrypt_incoming_message_returns_rejected_marker_for_malformed_message(
     assert result == IncomingMessageRejected(kind="malformed")
     assert warnings
     assert warnings[0]["event"] == "incoming_message_malformed"
+
+
+def test_prepare_incoming_payload_returns_validated_envelope() -> None:
+    runtime = ClientRuntime(client=cast(Any, object()))
+    envelope = _envelope()
+    warnings: list[dict[str, object]] = []
+
+    result = prepare_incoming_payload(
+        payload={"id": "msg-1"},
+        runtime=runtime,
+        model_validate_fn=lambda _payload: envelope,
+        log_warning=lambda **kwargs: warnings.append(kwargs),
+    )
+
+    assert result is envelope
+    assert warnings == []
+
+
+def test_prepare_incoming_payload_logs_invalid_payload() -> None:
+    runtime = ClientRuntime(client=cast(Any, object()))
+    warnings: list[dict[str, object]] = []
+
+    result = prepare_incoming_payload(
+        payload={"id": "msg-1"},
+        runtime=runtime,
+        model_validate_fn=lambda _payload: MessageEnvelope.model_validate({}),
+        log_warning=lambda **kwargs: warnings.append(kwargs),
+    )
+
+    assert result is None
+    assert warnings
+    assert warnings[0]["event"] == "incoming_message_invalid"
+
+
+def test_prepare_incoming_payload_returns_none_when_runtime_client_missing() -> None:
+    envelope = _envelope()
+    warnings: list[dict[str, object]] = []
+
+    result = prepare_incoming_payload(
+        payload={"id": "msg-1"},
+        runtime=ClientRuntime(client=None),
+        model_validate_fn=lambda _payload: envelope,
+        log_warning=lambda **kwargs: warnings.append(kwargs),
+    )
+
+    assert result is None
+    assert warnings == []
 
 
 async def _noop_save_message(**_kwargs: object) -> None:

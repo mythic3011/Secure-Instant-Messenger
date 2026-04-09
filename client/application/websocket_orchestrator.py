@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
+from pydantic import ValidationError
 
 from client.api.client import IMClientError
 from client.application.runtime import ClientRuntime
@@ -56,6 +57,25 @@ class IncomingSessionPrepared:
 @dataclass(frozen=True)
 class IncomingMessageRejected:
     kind: str
+
+
+def prepare_incoming_payload(
+    *,
+    payload: dict[str, Any],
+    runtime: ClientRuntime,
+    model_validate_fn: Callable[[dict[str, Any]], MessageEnvelope],
+    log_warning: Callable[..., None],
+) -> MessageEnvelope | None:
+    try:
+        envelope = model_validate_fn(payload)
+    except ValidationError as exc:
+        log_warning(event="incoming_message_invalid", err=str(exc))
+        return None
+
+    if runtime.client is None:
+        return None
+
+    return envelope
 
 
 async def apply_delivery_ack(

@@ -1044,6 +1044,54 @@ async def test_incoming_message_malformed_stops_before_persist(
     assert warning_events[0][0][0] == "incoming_message_malformed"
 
 
+@pytest.mark.asyncio
+async def test_incoming_message_invalid_payload_logs_and_returns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = IMApp("https://example.test", "alice")
+    warning_events: list[tuple[tuple, dict]] = []
+
+    monkeypatch.setattr(
+        app_module.log,
+        "warning",
+        lambda *args, **kwargs: warning_events.append((args, kwargs)),
+    )
+
+    await app._handle_incoming_message({})
+
+    assert warning_events
+    assert warning_events[0][0][0] == "incoming_message_invalid"
+
+
+@pytest.mark.asyncio
+async def test_incoming_message_returns_quietly_without_runtime_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = IMApp("https://example.test", "alice")
+    warning_events: list[tuple[tuple, dict]] = []
+
+    monkeypatch.setattr(
+        app_module.log,
+        "warning",
+        lambda *args, **kwargs: warning_events.append((args, kwargs)),
+    )
+
+    await app._handle_incoming_message(
+        {
+            "id": "msg-1",
+            "sender_id": "bob-id",
+            "recipient_id": "alice-id",
+            "conversation_id": "conv-1",
+            "counter": 0,
+            "nonce_b64": base64.b64encode(b"0" * 12).decode(),
+            "ciphertext_b64": base64.b64encode(b"cipher").decode(),
+            "sent_at": 100,
+        }
+    )
+
+    assert warning_events == []
+
+
 def test_invalid_peer_bundle_log_key_uses_bounded_prefix_and_length() -> None:
     app = IMApp("https://example.test", "alice")
     bundle_a = SimpleNamespace(
