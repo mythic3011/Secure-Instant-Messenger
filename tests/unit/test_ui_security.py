@@ -1128,21 +1128,10 @@ async def test_register_request_logs_and_returns_on_expected_error_widget_miss(
     screen = _FakeRegisterScreen(query_error=NoMatches("missing #error"))
     app._screen_stack.append(screen)  # type: ignore[attr-defined]
 
-    class _FakeClient:
-        def __init__(self, *_args, **_kwargs) -> None:
-            pass
+    async def _register_account(**_kwargs) -> app_module.RegistrationFailed:
+        return app_module.RegistrationFailed(message="Registration failed: Still pending")
 
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_args) -> None:
-            return None
-
-        async def register(self, _body):
-            raise _imclient_error(409, "Still pending")
-
-    monkeypatch.setattr(app_module, "IMClient", _FakeClient)
-    monkeypatch.setattr(app_module, "save_keystore", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(app_module, "register_account", _register_account)
     monkeypatch.setattr(
         app_module.log,
         "warning",
@@ -1165,21 +1154,10 @@ async def test_register_request_propagates_unexpected_error_widget_failure(
     screen = _FakeRegisterScreen(query_error=RuntimeError("boom"))
     app._screen_stack.append(screen)  # type: ignore[attr-defined]
 
-    class _FakeClient:
-        def __init__(self, *_args, **_kwargs) -> None:
-            pass
+    async def _register_account(**_kwargs) -> app_module.RegistrationFailed:
+        return app_module.RegistrationFailed(message="Registration failed: Still pending")
 
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_args) -> None:
-            return None
-
-        async def register(self, _body):
-            raise _imclient_error(409, "Still pending")
-
-    monkeypatch.setattr(app_module, "IMClient", _FakeClient)
-    monkeypatch.setattr(app_module, "save_keystore", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(app_module, "register_account", _register_account)
 
     with pytest.raises(RuntimeError, match="boom"):
         await app.on_register_screen_register_request(
@@ -1195,21 +1173,10 @@ async def test_register_request_propagates_unexpected_register_failure(
     screen = _FakeRegisterScreen()
     app._screen_stack.append(screen)  # type: ignore[attr-defined]
 
-    class _FakeClient:
-        def __init__(self, *_args, **_kwargs) -> None:
-            pass
+    async def _register_account(**_kwargs) -> object:
+        raise RuntimeError("unexpected register bug")
 
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_args) -> None:
-            return None
-
-        async def register(self, _body):
-            raise RuntimeError("unexpected register bug")
-
-    monkeypatch.setattr(app_module, "IMClient", _FakeClient)
-    monkeypatch.setattr(app_module, "save_keystore", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(app_module, "register_account", _register_account)
 
     with pytest.raises(RuntimeError, match="unexpected register bug"):
         await app.on_register_screen_register_request(

@@ -58,11 +58,10 @@ from client.application.friends_orchestrator import (
     load_pending_requests_state,
     send_friend_request_state,
 )
+from client.application.register_orchestrator import RegistrationFailed, register_account
 from client.crypto.session import (
     PEER_BUNDLE_BLOCKED_MESSAGE,
-    DHKeypair,
     IdentityKeyCache,
-    IdentityKeypair,
     IntegrityError,
     InvalidPeerBundleError,
     KeyChangeWarning,
@@ -75,11 +74,9 @@ from client.crypto.session import (
     decrypt_envelope,
     derive_ratchet_chains,
     derive_session_key_as_responder,
-    make_key_signature,
     validate_decode_and_bind_peer_bundle,
 )
 from client.crypto.storage import (
-    LocalKeys,
     SessionState,
     _derive_storage_key,
     keystore_exists,
@@ -134,7 +131,6 @@ from shared.protocol import (
     DeliveryAck,
     FriendRequestPushPayload,
     MessageEnvelope,
-    RegisterRequest,
 )
 
 log = structlog.get_logger()
@@ -627,52 +623,25 @@ class IMApp(App):
         username = msg.username
         password = msg.password
         register_screen = self.screen
-
-        identity_kp = IdentityKeypair.generate()
-        dh_kp = DHKeypair.generate()
-        key_sig = make_key_signature(identity_kp, dh_kp)
-        local_keys = LocalKeys(identity_kp=identity_kp, dh_kp=dh_kp, key_sig=key_sig)
-
-        client = IMClient(
-            self._server_url,
+        result = await register_account(
+            server_url=self._server_url,
+            username=username,
+            password=password,
             verify_tls=self._verify_tls,
             ca_cert=self._ca_cert,
             pin_sha256=self._pin_sha256,
+            clean_validation_error_message_fn=_clean_validation_error_message,
+            save_keystore_fn=save_keystore,
         )
-        async with client:
-            try:
-                resp = await client.register(
-                    RegisterRequest(
-                        username=username,
-                        password=password,
-                        identity_pub_b64=identity_kp.public_b64(),
-                        dh_pub_b64=dh_kp.public_b64(),
-                        key_sig_b64=base64.b64encode(key_sig).decode(),
-                    )
-                )
-            except (httpx.ConnectError, httpx.TimeoutException, httpx.NetworkError) as e:
-                self._render_register_error(
-                    register_screen,
-                    f"Cannot reach server — is it running? ({type(e).__name__})",
-                )
-                return
-            except IMClientError as e:
-                self._render_register_error(register_screen, f"Registration failed: {e.detail}")
-                return
-            except ValidationError as e:
-                self._render_register_error(
-                    register_screen,
-                    f"Registration failed: {_clean_validation_error_message(e.errors()[0]['msg'])}",
-                )
-                return
-
-        save_keystore(username, password, local_keys)
+        if isinstance(result, RegistrationFailed):
+            self._render_register_error(register_screen, result.message)
+            return
 
         # Show QR + OTP verify step on the same screen instead of a fleeting toast
         from client.ui.screens.register import RegisterScreen
 
         if isinstance(self.screen, RegisterScreen):
-            self.screen.show_totp_setup(resp.totp_provisioning_uri)
+            self.screen.show_totp_setup(result.totp_provisioning_uri)
 
     async def on_register_screen_totp_verify(self, msg: Any) -> None:
         """User confirmed their TOTP code — pop back to the login screen."""

@@ -23,6 +23,11 @@ from client.application.friends_orchestrator import (
     load_pending_requests_state,
     send_friend_request_state,
 )
+from client.application.register_orchestrator import (
+    RegistrationFailed,
+    RegistrationSucceeded,
+    register_account,
+)
 from client.application.runtime import ClientRuntime
 
 __all__ = [
@@ -38,6 +43,9 @@ __all__ = [
     "load_chat_history_state",
     "map_send_message_result",
     "process_fetched_history_envelope",
+    "register_account",
+    "RegistrationFailed",
+    "RegistrationSucceeded",
     "load_conversation_list_projection",
     "send_message_state",
     "send_friend_request_state",
