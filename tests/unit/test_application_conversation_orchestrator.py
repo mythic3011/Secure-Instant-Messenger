@@ -2,11 +2,15 @@ from __future__ import annotations
 
 from typing import Any, cast
 
+import httpx
 import pytest
 
+from client.api.client import IMClientError
 from client.application.conversation_orchestrator import (
     ConversationSelection,
+    load_conversation_list_projection,
     open_conversation_transition,
+    sync_conversations_from_server,
 )
 from client.application.runtime import ClientRuntime
 from client.use_cases.results import ServerFailure, Success
@@ -74,3 +78,145 @@ async def test_open_conversation_transition_falls_back_to_runtime_username() -> 
     assert transition.result == ServerFailure(message="mark read failed")
     assert transition.route.my_user_id == "alice"
     assert peer_usernames == {"carol-id": "carol"}
+
+
+@pytest.mark.asyncio
+async def test_sync_conversations_from_server_upserts_remote_rows() -> None:
+    runtime = ClientRuntime(
+        client=cast(
+            Any,
+            type(
+                "_Client",
+                (),
+                {
+                    "list_conversations": lambda self: _async_value(
+                        type(
+                            "_Response",
+                            (),
+                            {
+                                "conversations": [
+                                    type(
+                                        "_Conversation",
+                                        (),
+                                        {
+                                            "id": "conv-1",
+                                            "peer_id": "bob-id",
+                                            "peer_username": "bob",
+                                            "last_message_at": 123,
+                                            "unread_count": 2,
+                                        },
+                                    )()
+                                ]
+                            },
+                        )()
+                    )
+                },
+            )(),
+        )
+    )
+    upserts: list[dict[str, object]] = []
+    warnings: list[dict[str, object]] = []
+
+    async def _upsert_conversation(**kwargs: object) -> None:
+        upserts.append(cast(dict[str, object], kwargs))
+
+    await sync_conversations_from_server(
+        runtime=runtime,
+        log_warning=lambda **kwargs: warnings.append(kwargs),
+        upsert_conversation_fn=_upsert_conversation,
+    )
+
+    assert warnings == []
+    assert upserts == [
+        {
+            "id": "conv-1",
+            "peer_id": "bob-id",
+            "peer_username": "bob",
+            "last_message_at": 123,
+            "unread_count": 2,
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_sync_conversations_from_server_logs_expected_failure() -> None:
+    class _Client:
+        async def list_conversations(self) -> object:
+            raise IMClientError(403, '{"detail":"forbidden"}')
+
+    warnings: list[dict[str, object]] = []
+
+    await sync_conversations_from_server(
+        runtime=ClientRuntime(client=cast(Any, _Client())),
+        log_warning=lambda **kwargs: warnings.append(kwargs),
+        upsert_conversation_fn=_unexpected_upsert,
+    )
+
+    assert warnings == [{"event": "list_conversations_failed", "err": "forbidden"}]
+
+
+@pytest.mark.asyncio
+async def test_load_conversation_list_projection_builds_peer_username_map() -> None:
+    warnings: list[dict[str, object]] = []
+
+    async def _list_conversations(self) -> object:
+        return type("_Response", (), {"conversations": []})()
+
+    async def _get_conversations() -> list[dict[str, Any]]:
+        return [
+            {
+                "id": "conv-1",
+                "peer_id": "bob-id",
+                "peer_username": "bob",
+                "last_message_at": 123,
+                "unread_count": 2,
+            }
+        ]
+
+    projection = await load_conversation_list_projection(
+        runtime=ClientRuntime(
+            client=cast(Any, type("_Client", (), {"list_conversations": _list_conversations})())
+        ),
+        log_warning=lambda **kwargs: warnings.append(kwargs),
+        upsert_conversation_fn=_unexpected_upsert,
+        get_conversations_fn=_get_conversations,
+    )
+
+    assert warnings == []
+    assert projection.conversations == [
+        {
+            "id": "conv-1",
+            "peer_id": "bob-id",
+            "peer_username": "bob",
+            "last_message_at": 123,
+            "unread_count": 2,
+        }
+    ]
+    assert projection.peer_usernames == {"bob-id": "bob"}
+
+
+@pytest.mark.asyncio
+async def test_sync_conversations_from_server_logs_network_failure() -> None:
+    class _Client:
+        async def list_conversations(self) -> object:
+            raise httpx.ConnectError("offline")
+
+    warnings: list[dict[str, object]] = []
+
+    await sync_conversations_from_server(
+        runtime=ClientRuntime(client=cast(Any, _Client())),
+        log_warning=lambda **kwargs: warnings.append(kwargs),
+        upsert_conversation_fn=_unexpected_upsert,
+    )
+
+    assert warnings
+    assert warnings[0]["event"] == "list_conversations_network_error"
+
+
+async def _async_value(value: object) -> object:
+    return value
+
+
+async def _unexpected_upsert(**_kwargs: object) -> None:
+    msg = "upsert_conversation should not be called"
+    raise AssertionError(msg)

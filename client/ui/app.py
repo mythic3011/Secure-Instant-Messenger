@@ -46,7 +46,11 @@ from client.application.chat_orchestrator import (
 )
 from client.application.conversation_orchestrator import (
     ConversationSelection,
+    load_conversation_list_projection,
     open_conversation_transition,
+)
+from client.application.conversation_orchestrator import (
+    sync_conversations_from_server as sync_conversation_list_state,
 )
 from client.application.friends_orchestrator import (
     handle_friend_request_action,
@@ -591,33 +595,24 @@ class IMApp(App):
         await self._show_conversations()
 
     async def _show_conversations(self) -> None:
-        await self._sync_conversations_from_server()
-        convs = await get_conversations()
-        self._rehydrate_peer_usernames(convs)
+        projection = await load_conversation_list_projection(
+            runtime=self._runtime,
+            log_warning=lambda **kwargs: log.warning(kwargs.pop("event"), **kwargs),
+            upsert_conversation_fn=upsert_conversation,
+            get_conversations_fn=get_conversations,
+        )
+        convs = projection.conversations
+        self._peer_usernames = projection.peer_usernames
         screen = ConversationListScreen(my_username=self._runtime.username)
         await self.push_screen(screen)
         screen.populate(self._build_conversation_summaries(convs))
 
     async def _sync_conversations_from_server(self) -> None:
-        if self._runtime.client is None:
-            return
-        try:
-            response = await self._runtime.client.list_conversations()
-        except IMClientError as exc:
-            log.warning("list_conversations_failed", err=exc.detail)
-            return
-        except (httpx.ConnectError, httpx.TimeoutException, httpx.NetworkError) as exc:
-            log.warning("list_conversations_network_error", err=str(exc))
-            return
-
-        for conversation in response.conversations:
-            await upsert_conversation(
-                id=conversation.id,
-                peer_id=conversation.peer_id,
-                peer_username=conversation.peer_username,
-                last_message_at=conversation.last_message_at,
-                unread_count=conversation.unread_count,
-            )
+        await sync_conversation_list_state(
+            runtime=self._runtime,
+            log_warning=lambda **kwargs: log.warning(kwargs.pop("event"), **kwargs),
+            upsert_conversation_fn=upsert_conversation,
+        )
 
     def _rehydrate_peer_usernames(self, conversations: list[dict[str, Any]]) -> None:
         self._peer_usernames = {
