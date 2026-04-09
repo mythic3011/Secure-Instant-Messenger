@@ -30,7 +30,9 @@ from client.application.register_orchestrator import (
 )
 from client.application.runtime import ClientRuntime
 from client.application.websocket_orchestrator import (
+    IncomingSessionPrepared,
     apply_delivery_ack,
+    prepare_incoming_session,
     project_incoming_plaintext,
     send_delivery_ack,
 )
@@ -40,6 +42,7 @@ __all__ = [
     "ClientRuntime",
     "ConversationListProjection",
     "ConversationSelection",
+    "IncomingSessionPrepared",
     "build_conversation_summaries",
     "build_send_message_context",
     "handle_friend_request_action",
@@ -59,6 +62,7 @@ __all__ = [
     "sync_conversations_from_server",
     "sync_chat_history_from_server",
     "open_conversation_transition",
+    "prepare_incoming_session",
     "trust_state_to_view_model",
     "trust_view_model_with_fingerprint",
     "apply_delivery_ack",

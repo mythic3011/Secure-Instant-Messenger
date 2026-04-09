@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+from types import SimpleNamespace
 from typing import Any, cast
 
 import httpx
@@ -11,11 +13,17 @@ from client.application.websocket_orchestrator import (
     ConversationRefreshProjection,
     IncomingMessageApplied,
     IncomingMessageStoreFailure,
+    IncomingSessionPrepared,
     apply_delivery_ack,
+    prepare_incoming_session,
     project_incoming_plaintext,
     send_delivery_ack,
 )
-from client.crypto.session import LocalStorageSecurityError
+from client.crypto.session import (
+    InvalidPeerBundleError,
+    KeyChangeWarning,
+    LocalStorageSecurityError,
+)
 from client.ui.contracts import UIBanner
 from shared.protocol import MessageEnvelope
 
@@ -121,6 +129,7 @@ async def test_project_incoming_plaintext_for_active_chat_returns_delivery_proje
         plaintext="hello",
         peer_usernames={"bob-id": "bob"},
         active_conversation_id="conv-1",
+        should_refresh_inactive_conversation=False,
         key_changed=True,
         trust_state_to_view_model_fn=lambda _conv_id: None,
         persist_sessions=lambda: persisted.append("persist"),
@@ -151,6 +160,7 @@ async def test_project_incoming_plaintext_for_inactive_chat_builds_refresh_proje
         plaintext="hello",
         peer_usernames={"bob-id": "bob"},
         active_conversation_id=None,
+        should_refresh_inactive_conversation=True,
         key_changed=False,
         trust_state_to_view_model_fn=lambda _conv_id: type(
             "_Trust",
@@ -205,6 +215,7 @@ async def test_project_incoming_plaintext_returns_store_failure_for_active_chat(
         plaintext="hello",
         peer_usernames={"bob-id": "bob"},
         active_conversation_id="conv-1",
+        should_refresh_inactive_conversation=False,
         key_changed=False,
         trust_state_to_view_model_fn=lambda _conv_id: None,
         persist_sessions=lambda: None,
@@ -218,6 +229,192 @@ async def test_project_incoming_plaintext_returns_store_failure_for_active_chat(
     assert projection == IncomingMessageStoreFailure(show_local_history_unavailable=True)
     assert warnings
     assert warnings[0]["event"] == "incoming_message_store_failed"
+
+
+@pytest.mark.asyncio
+async def test_prepare_incoming_session_bootstraps_missing_session() -> None:
+    persisted: list[str] = []
+    invalid_logs: list[dict[str, object]] = []
+    runtime = ClientRuntime(
+        username="alice",
+        client=cast(Any, SimpleNamespace(get_keys=None)),
+        local_keys=cast(Any, SimpleNamespace(identity_kp=object(), dh_kp=object())),
+    )
+    envelope = MessageEnvelope(
+        id="msg-bootstrap",
+        sender_id="bob-id",
+        recipient_id="alice-id",
+        conversation_id="conv-1",
+        counter=0,
+        nonce_b64=base64.b64encode(b"0" * 12).decode(),
+        ciphertext_b64=base64.b64encode(b"cipher").decode(),
+        eph_pub_b64=base64.b64encode(b"peer-eph").decode(),
+        conv_dh_pub_b64=base64.b64encode(b"peer-conv").decode(),
+        sent_at=100,
+    )
+
+    async def _get_keys(_peer_username: str) -> object:
+        return SimpleNamespace(identity_pub=b"identity", dh_pub=b"dh")
+
+    monkey_client = cast(Any, runtime.client)
+    monkey_client.get_keys = _get_keys
+
+    projection = await prepare_incoming_session(
+        runtime=runtime,
+        user_id="alice-id",
+        envelope=envelope,
+        peer_usernames={"bob-id": "bob"},
+        persist_sessions=lambda: persisted.append("persist"),
+        log_warning=lambda **_kwargs: None,
+        log_invalid_peer_bundle_fn=lambda **kwargs: invalid_logs.append(kwargs),
+        validate_decode_and_bind_peer_bundle_fn=lambda *_args, **_kwargs: SimpleNamespace(
+            identity_pub=b"identity",
+            dh_pub=b"dh",
+        ),
+        derive_session_key_as_responder_fn=lambda **_kwargs: SimpleNamespace(
+            raw=b"session-key",
+            peer_id="bob-id",
+        ),
+        derive_ratchet_chains_fn=lambda *_args, **_kwargs: ("send-chain", "recv-chain"),
+        check_and_update_verified_peer_bundle_fn=lambda *_args, **_kwargs: False,
+    )
+
+    assert projection is not None
+    assert isinstance(projection, IncomingSessionPrepared)
+    assert projection.key_changed is False
+    assert projection.state.recv_chain == "recv-chain"
+    assert runtime.sessions["conv-1"] is projection.state
+    assert persisted == ["persist", "persist"]
+    assert invalid_logs == []
+
+
+@pytest.mark.asyncio
+async def test_prepare_incoming_session_marks_key_changed_on_warning() -> None:
+    persisted: list[str] = []
+    cache = cast(Any, SimpleNamespace())
+    state = SimpleNamespace(
+        recv_chain="recv-chain",
+        replay_protector=object(),
+        identity_key_cache=cache,
+    )
+    runtime = ClientRuntime(
+        username="alice",
+        client=cast(Any, SimpleNamespace(get_keys=None)),
+        sessions={"conv-1": cast(Any, state)},
+    )
+    envelope = MessageEnvelope(
+        id="msg-rekey",
+        sender_id="bob-id",
+        recipient_id="alice-id",
+        conversation_id="conv-1",
+        counter=0,
+        nonce_b64=base64.b64encode(b"0" * 12).decode(),
+        ciphertext_b64=base64.b64encode(b"cipher").decode(),
+        eph_pub_b64=base64.b64encode(b"rekey").decode(),
+        sent_at=100,
+    )
+
+    async def _get_keys(_peer_username: str) -> object:
+        return object()
+
+    monkey_client = cast(Any, runtime.client)
+    monkey_client.get_keys = _get_keys
+
+    def _raise_key_change(*_args: object, **_kwargs: object) -> bool:
+        raise KeyChangeWarning("bob-id", b"old", b"new")
+
+    projection = await prepare_incoming_session(
+        runtime=runtime,
+        user_id="alice-id",
+        envelope=envelope,
+        peer_usernames={"bob-id": "bob"},
+        persist_sessions=lambda: persisted.append("persist"),
+        log_warning=lambda **_kwargs: None,
+        log_invalid_peer_bundle_fn=lambda **_kwargs: None,
+        validate_decode_and_bind_peer_bundle_fn=lambda *_args, **_kwargs: object(),
+        check_and_update_verified_peer_bundle_fn=_raise_key_change,
+    )
+
+    assert projection == IncomingSessionPrepared(state=cast(Any, state), key_changed=True)
+    assert persisted == ["persist"]
+
+
+@pytest.mark.asyncio
+async def test_prepare_incoming_session_logs_invalid_bundle_rejection() -> None:
+    invalid_logs: list[dict[str, object]] = []
+    runtime = ClientRuntime(
+        username="alice",
+        client=cast(Any, SimpleNamespace(get_keys=None)),
+        local_keys=cast(Any, SimpleNamespace(identity_kp=object(), dh_kp=object())),
+    )
+    envelope = MessageEnvelope(
+        id="msg-invalid-bundle",
+        sender_id="bob-id",
+        recipient_id="alice-id",
+        conversation_id="conv-1",
+        counter=0,
+        nonce_b64=base64.b64encode(b"0" * 12).decode(),
+        ciphertext_b64=base64.b64encode(b"cipher").decode(),
+        eph_pub_b64=base64.b64encode(b"peer-eph").decode(),
+        conv_dh_pub_b64=base64.b64encode(b"peer-conv").decode(),
+        sent_at=100,
+    )
+
+    async def _get_keys(_peer_username: str) -> object:
+        return object()
+
+    monkey_client = cast(Any, runtime.client)
+    monkey_client.get_keys = _get_keys
+
+    def _raise_invalid(*_args: object, **_kwargs: object) -> object:
+        raise InvalidPeerBundleError("bad bundle")
+
+    projection = await prepare_incoming_session(
+        runtime=runtime,
+        user_id="alice-id",
+        envelope=envelope,
+        peer_usernames={"bob-id": "bob"},
+        persist_sessions=lambda: None,
+        log_warning=lambda **_kwargs: None,
+        log_invalid_peer_bundle_fn=lambda **kwargs: invalid_logs.append(kwargs),
+        validate_decode_and_bind_peer_bundle_fn=_raise_invalid,
+    )
+
+    assert projection is None
+    assert invalid_logs
+    assert invalid_logs[0]["event"] == "incoming_peer_bundle_rejected"
+
+
+@pytest.mark.asyncio
+async def test_project_incoming_plaintext_skips_refresh_lookup_when_not_needed() -> None:
+    unread_updates: list[str] = []
+
+    async def _increment_unread(conversation_id: str) -> None:
+        unread_updates.append(conversation_id)
+
+    projection = await project_incoming_plaintext(
+        runtime=ClientRuntime(username="alice"),
+        user_id="alice-id",
+        envelope=_envelope(),
+        plaintext="hello",
+        peer_usernames={"bob-id": "bob"},
+        active_conversation_id=None,
+        should_refresh_inactive_conversation=False,
+        key_changed=False,
+        trust_state_to_view_model_fn=lambda _conv_id: None,
+        persist_sessions=lambda: None,
+        save_message_fn=_noop_save_message,
+        upsert_conversation_fn=_noop_upsert_conversation,
+        increment_unread_fn=_increment_unread,
+        get_conversations_fn=_unexpected_get_conversations,
+        log_warning=lambda **_kwargs: None,
+    )
+
+    assert projection == IncomingMessageApplied(
+        delivered_to_active_chat=False,
+        key_changed=False,
+    )
+    assert unread_updates == ["conv-1"]
 
 
 async def _noop_save_message(**_kwargs: object) -> None:

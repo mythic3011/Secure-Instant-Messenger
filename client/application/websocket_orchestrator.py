@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import binascii
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -8,7 +10,19 @@ import httpx
 
 from client.api.client import IMClientError
 from client.application.runtime import ClientRuntime
-from client.crypto.session import LocalStorageSecurityError, SecurityError
+from client.crypto.session import (
+    IdentityKeyCache,
+    InvalidPeerBundleError,
+    KeyChangeWarning,
+    LocalStorageSecurityError,
+    ReplayProtector,
+    SecurityError,
+    check_and_update_verified_peer_bundle,
+    derive_ratchet_chains,
+    derive_session_key_as_responder,
+    validate_decode_and_bind_peer_bundle,
+)
+from client.crypto.storage import SessionState
 from client.ui.contracts import UIBanner
 from shared.protocol import DeliveryAck, DeliveryStatus, MessageEnvelope
 
@@ -31,6 +45,12 @@ class IncomingMessageApplied:
 @dataclass(frozen=True)
 class IncomingMessageStoreFailure:
     show_local_history_unavailable: bool
+
+
+@dataclass(frozen=True)
+class IncomingSessionPrepared:
+    state: SessionState
+    key_changed: bool
 
 
 async def apply_delivery_ack(
@@ -78,6 +98,7 @@ async def project_incoming_plaintext(
     plaintext: str,
     peer_usernames: dict[str, str],
     active_conversation_id: str | None,
+    should_refresh_inactive_conversation: bool,
     key_changed: bool,
     trust_state_to_view_model_fn: Callable[[str], Any | None],
     persist_sessions: Callable[[], None],
@@ -129,6 +150,9 @@ async def project_incoming_plaintext(
         )
 
     await increment_unread_fn(conv_id)
+    if not should_refresh_inactive_conversation:
+        return IncomingMessageApplied(delivered_to_active_chat=False, key_changed=key_changed)
+
     conversations = await get_conversations_fn()
     conversation = next((c for c in conversations if c["id"] == conv_id), None)
     if conversation is None:
@@ -145,3 +169,147 @@ async def project_incoming_plaintext(
             primary_banner=(trust_view_model.banner if trust_view_model else None),
         ),
     )
+
+
+async def prepare_incoming_session(
+    *,
+    runtime: ClientRuntime,
+    user_id: str | None,
+    envelope: MessageEnvelope,
+    peer_usernames: dict[str, str],
+    persist_sessions: Callable[[], None],
+    log_warning: Callable[..., None],
+    log_invalid_peer_bundle_fn: Callable[..., None],
+    validate_decode_and_bind_peer_bundle_fn: Callable[..., Any] = (
+        validate_decode_and_bind_peer_bundle
+    ),
+    derive_session_key_as_responder_fn: Callable[..., Any] = derive_session_key_as_responder,
+    derive_ratchet_chains_fn: Callable[..., Any] = derive_ratchet_chains,
+    check_and_update_verified_peer_bundle_fn: Callable[..., Any] = (
+        check_and_update_verified_peer_bundle
+    ),
+) -> IncomingSessionPrepared | None:
+    client = runtime.client
+    if client is None:
+        return None
+
+    conv_id = envelope.conversation_id
+    peer_id = envelope.sender_id
+    my_id = user_id or runtime.username
+
+    state = runtime.sessions.get(conv_id)
+    if state is None:
+        if (
+            envelope.eph_pub_b64 is None
+            or envelope.conv_dh_pub_b64 is None
+            or runtime.local_keys is None
+        ):
+            return None
+
+        peer_username = peer_usernames.get(peer_id)
+        if peer_username is None:
+            return None
+
+        try:
+            bootstrap_peer_bundle = await client.get_keys(peer_username)
+        except (httpx.ConnectError, httpx.TimeoutException, httpx.NetworkError) as exc:
+            log_warning(event="get_keys network error", peer=peer_username, err=str(exc))
+            return None
+        except IMClientError as exc:
+            log_warning(event="get_keys failed", peer=peer_username, err=str(exc))
+            return None
+
+        try:
+            verified_bundle = validate_decode_and_bind_peer_bundle_fn(
+                bootstrap_peer_bundle,
+                expected_peer_id=peer_id,
+                expected_username=peer_username,
+            )
+            eph_pub = base64.b64decode(envelope.eph_pub_b64, validate=True)
+            conv_dh_pub = base64.b64decode(envelope.conv_dh_pub_b64, validate=True)
+            session_key = derive_session_key_as_responder_fn(
+                my_identity_kp=runtime.local_keys.identity_kp,
+                my_dh_kp=runtime.local_keys.dh_kp,
+                peer_identity_pub_bytes=verified_bundle.identity_pub,
+                peer_dh_pub_bytes=verified_bundle.dh_pub,
+                eph_pub_bytes=eph_pub,
+                conv_dh_pub_bytes=conv_dh_pub,
+                my_user_id=my_id,
+                peer_user_id=peer_id,
+                conversation_id=conv_id,
+            )
+            send_chain, recv_chain = derive_ratchet_chains_fn(session_key.raw, initiator=False)
+        except InvalidPeerBundleError as exc:
+            log_invalid_peer_bundle_fn(
+                event="incoming_peer_bundle_rejected",
+                peer_id=peer_id,
+                bundle=bootstrap_peer_bundle,
+                exc=exc,
+                conversation_id=conv_id,
+                message_id=envelope.id,
+                peer_username=peer_username,
+            )
+            return None
+        except (binascii.Error, ValueError) as exc:
+            log_warning(
+                event="incoming_session_bootstrap_failed",
+                conversation_id=conv_id,
+                message_id=envelope.id,
+                error=type(exc).__name__,
+            )
+            return None
+
+        cache = IdentityKeyCache()
+        check_and_update_verified_peer_bundle_fn(cache, peer_id, verified_bundle)
+        state = SessionState(
+            session_key=session_key,
+            send_chain=send_chain,
+            recv_chain=recv_chain,
+            replay_protector=ReplayProtector(),
+            identity_key_cache=cache,
+            next_outbound_counter=0,
+        )
+        runtime.sessions[conv_id] = state
+        persist_sessions()
+
+    key_changed = False
+    if envelope.eph_pub_b64:
+        peer_username = peer_usernames.get(peer_id)
+        if peer_username:
+            peer_bundle: object | None = None
+            try:
+                peer_bundle = await client.get_keys(peer_username)
+                verified_bundle = validate_decode_and_bind_peer_bundle_fn(
+                    peer_bundle,
+                    expected_peer_id=peer_id,
+                    expected_username=peer_username,
+                )
+                key_changed = check_and_update_verified_peer_bundle_fn(
+                    state.identity_key_cache,
+                    peer_id,
+                    verified_bundle,
+                )
+                persist_sessions()
+            except KeyChangeWarning:
+                key_changed = True
+                persist_sessions()
+            except InvalidPeerBundleError as exc:
+                log_invalid_peer_bundle_fn(
+                    event="key_bundle_refresh_rejected",
+                    peer_id=peer_id,
+                    bundle=peer_bundle,
+                    exc=exc,
+                    conversation_id=conv_id,
+                    message_id=envelope.id,
+                    peer_username=peer_username,
+                )
+            except IMClientError as exc:
+                log_warning(event="key_bundle_refresh_failed", peer=peer_username, err=str(exc))
+            except (httpx.ConnectError, httpx.TimeoutException, httpx.NetworkError) as exc:
+                log_warning(
+                    event="key_bundle_refresh_network_error",
+                    peer=peer_username,
+                    err=str(exc),
+                )
+
+    return IncomingSessionPrepared(state=state, key_changed=key_changed)

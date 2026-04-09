@@ -8,7 +8,6 @@ Handles all message events from screens and dispatches WebSocket pushes.
 from __future__ import annotations
 
 import base64
-import binascii
 import hashlib
 from collections import OrderedDict
 from pathlib import Path
@@ -62,17 +61,15 @@ from client.application.register_orchestrator import RegistrationFailed, registe
 from client.application.websocket_orchestrator import (
     IncomingMessageStoreFailure,
     apply_delivery_ack,
+    prepare_incoming_session,
     project_incoming_plaintext,
     send_delivery_ack,
 )
 from client.crypto.session import (
     PEER_BUNDLE_BLOCKED_MESSAGE,
-    IdentityKeyCache,
     IntegrityError,
     InvalidPeerBundleError,
-    KeyChangeWarning,
     LocalStorageSecurityError,
-    ReplayProtector,
     SecurityError,
     build_and_encrypt,
     check_and_update_verified_peer_bundle,
@@ -925,122 +922,18 @@ class IMApp(App):
 
         conv_id = envelope.conversation_id
         peer_id = envelope.sender_id
-        my_id = self._user_id or self._runtime.username
-
-        # Derive session if we don't have one yet (first message from this peer)
-        state = self._runtime.sessions.get(conv_id)
-        if state is None:
-            if (
-                envelope.eph_pub_b64 is None
-                or envelope.conv_dh_pub_b64 is None
-                or self._runtime.local_keys is None
-            ):
-                return
-
-            # Look up peer keys by username if we have it, else by user_id
-            peer_username = self._peer_usernames.get(peer_id)
-            if peer_username is None:
-                return  # can't look up keys without username; peer must be in contacts
-
-            try:
-                peer_bundle = await self._runtime.client.get_keys(peer_username)
-            except (httpx.ConnectError, httpx.TimeoutException, httpx.NetworkError) as e:
-                log.warning("get_keys network error", peer=peer_username, err=str(e))
-                return
-            except IMClientError as e:
-                log.warning("get_keys failed", peer=peer_username, err=str(e))
-                return
-
-            try:
-                verified_bundle = validate_decode_and_bind_peer_bundle(
-                    peer_bundle,
-                    expected_peer_id=peer_id,
-                    expected_username=peer_username,
-                )
-                eph_pub = base64.b64decode(envelope.eph_pub_b64, validate=True)
-                conv_dh_pub = base64.b64decode(envelope.conv_dh_pub_b64, validate=True)
-                session_key = derive_session_key_as_responder(
-                    my_identity_kp=self._runtime.local_keys.identity_kp,
-                    my_dh_kp=self._runtime.local_keys.dh_kp,
-                    peer_identity_pub_bytes=verified_bundle.identity_pub,
-                    peer_dh_pub_bytes=verified_bundle.dh_pub,
-                    eph_pub_bytes=eph_pub,
-                    conv_dh_pub_bytes=conv_dh_pub,
-                    my_user_id=my_id,
-                    peer_user_id=peer_id,
-                    conversation_id=conv_id,
-                )
-                send_chain, recv_chain = derive_ratchet_chains(session_key.raw, initiator=False)
-            except InvalidPeerBundleError as exc:
-                self._log_invalid_peer_bundle(
-                    event="incoming_peer_bundle_rejected",
-                    peer_id=peer_id,
-                    bundle=peer_bundle,
-                    exc=exc,
-                    conversation_id=conv_id,
-                    message_id=envelope.id,
-                    peer_username=peer_username,
-                )
-                return
-            except (binascii.Error, ValueError) as exc:
-                log.warning(
-                    "incoming_session_bootstrap_failed",
-                    conversation_id=conv_id,
-                    message_id=envelope.id,
-                    error=type(exc).__name__,
-                )
-                return
-
-            cache = IdentityKeyCache()
-            check_and_update_verified_peer_bundle(cache, peer_id, verified_bundle)
-            state = SessionState(
-                session_key=session_key,
-                send_chain=send_chain,
-                recv_chain=recv_chain,
-                replay_protector=ReplayProtector(),
-                identity_key_cache=cache,
-                next_outbound_counter=0,
-            )
-            self._runtime.sessions[conv_id] = state
-            self._persist_sessions()
-
-        # Key change check on re-keying messages
-        key_changed = False
-        if envelope.eph_pub_b64:
-            peer_username = self._peer_usernames.get(peer_id)
-            client = self._runtime.client
-            if peer_username and client:
-                peer_bundle: object | None = None
-                try:
-                    peer_bundle = await client.get_keys(peer_username)
-                    verified_bundle = validate_decode_and_bind_peer_bundle(
-                        peer_bundle,
-                        expected_peer_id=peer_id,
-                        expected_username=peer_username,
-                    )
-                    key_changed = check_and_update_verified_peer_bundle(
-                        state.identity_key_cache, peer_id, verified_bundle
-                    )
-                    self._persist_sessions()
-                except KeyChangeWarning:
-                    key_changed = True
-                    self._persist_sessions()
-                except InvalidPeerBundleError as exc:
-                    self._log_invalid_peer_bundle(
-                        event="key_bundle_refresh_rejected",
-                        peer_id=peer_id,
-                        bundle=peer_bundle,
-                        exc=exc,
-                        conversation_id=conv_id,
-                        message_id=envelope.id,
-                        peer_username=peer_username,
-                    )
-                except IMClientError as exc:
-                    log.warning("key_bundle_refresh_failed", peer=peer_username, err=str(exc))
-                except (httpx.ConnectError, httpx.TimeoutException, httpx.NetworkError) as exc:
-                    log.warning(
-                        "key_bundle_refresh_network_error", peer=peer_username, err=str(exc)
-                    )
+        session_preparation = await prepare_incoming_session(
+            runtime=self._runtime,
+            user_id=self._user_id,
+            envelope=envelope,
+            peer_usernames=self._peer_usernames,
+            persist_sessions=self._persist_sessions,
+            log_warning=lambda **kwargs: log.warning(kwargs.pop("event"), **kwargs),
+            log_invalid_peer_bundle_fn=self._log_invalid_peer_bundle,
+        )
+        if session_preparation is None:
+            return
+        state = session_preparation.state
 
         try:
             plaintext = decrypt_envelope(
@@ -1068,6 +961,9 @@ class IMApp(App):
         from client.ui.screens.chat import ChatScreen
 
         active_chat = self.screen if isinstance(self.screen, ChatScreen) else None
+        has_conversation_list_screen = any(
+            isinstance(screen, ConversationListScreen) for screen in self.screen_stack
+        )
         projection = await project_incoming_plaintext(
             runtime=self._runtime,
             user_id=self._user_id,
@@ -1075,7 +971,8 @@ class IMApp(App):
             plaintext=plaintext,
             peer_usernames=self._peer_usernames,
             active_conversation_id=(active_chat.conversation_id if active_chat else None),
-            key_changed=key_changed,
+            should_refresh_inactive_conversation=has_conversation_list_screen,
+            key_changed=session_preparation.key_changed,
             trust_state_to_view_model_fn=self.trust_state_to_view_model,
             persist_sessions=self._persist_sessions,
             save_message_fn=save_message,
