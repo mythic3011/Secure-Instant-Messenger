@@ -954,6 +954,96 @@ async def test_incoming_rekey_refresh_rejects_mismatched_peer_binding(
     assert warning_events[0][0][0] == "key_bundle_refresh_rejected"
 
 
+@pytest.mark.asyncio
+async def test_incoming_message_security_reject_stops_before_persist(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = IMApp("https://example.test", "alice")
+    warning_events: list[tuple[tuple, dict]] = []
+    app._user_id = "alice-id"
+    app._runtime.client = _as_any(SimpleNamespace())
+    app._peer_usernames["bob-id"] = "bob"
+    app._screen_stack.append(_FakeLoginScreen())  # type: ignore[attr-defined]
+
+    envelope = MessageEnvelope(
+        id="msg-security-reject",
+        sender_id="bob-id",
+        recipient_id="alice-id",
+        conversation_id="conv-1",
+        counter=0,
+        nonce_b64=base64.b64encode(b"0" * 12).decode(),
+        ciphertext_b64=base64.b64encode(b"cipher").decode(),
+        chain_index=0,
+        sent_at=100,
+    )
+    session = SimpleNamespace(
+        session_key=SimpleNamespace(peer_id="bob-id"),
+        recv_chain=object(),
+        replay_protector=object(),
+        identity_key_cache=IdentityKeyCache(),
+    )
+    app._runtime.sessions["conv-1"] = cast(Any, session)
+
+    monkeypatch.setattr(app_module, "decrypt_envelope", _raise_local_storage_security_error)
+    monkeypatch.setattr(app_module, "save_message", _fail_if_called_save_message)
+    monkeypatch.setattr(app, "_send_delivery_ack", _fail_if_called_send_ack)
+    monkeypatch.setattr(
+        app_module.log,
+        "warning",
+        lambda *args, **kwargs: warning_events.append((args, kwargs)),
+    )
+
+    await app._handle_incoming_message(envelope.model_dump())
+
+    assert warning_events
+    assert warning_events[0][0][0] == "incoming_message_rejected"
+
+
+@pytest.mark.asyncio
+async def test_incoming_message_malformed_stops_before_persist(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = IMApp("https://example.test", "alice")
+    warning_events: list[tuple[tuple, dict]] = []
+    app._user_id = "alice-id"
+    app._runtime.client = _as_any(SimpleNamespace())
+    app._peer_usernames["bob-id"] = "bob"
+    app._screen_stack.append(_FakeLoginScreen())  # type: ignore[attr-defined]
+
+    envelope = MessageEnvelope(
+        id="msg-malformed",
+        sender_id="bob-id",
+        recipient_id="alice-id",
+        conversation_id="conv-1",
+        counter=0,
+        nonce_b64=base64.b64encode(b"0" * 12).decode(),
+        ciphertext_b64=base64.b64encode(b"cipher").decode(),
+        chain_index=0,
+        sent_at=100,
+    )
+    session = SimpleNamespace(
+        session_key=SimpleNamespace(peer_id="bob-id"),
+        recv_chain=object(),
+        replay_protector=object(),
+        identity_key_cache=IdentityKeyCache(),
+    )
+    app._runtime.sessions["conv-1"] = cast(Any, session)
+
+    monkeypatch.setattr(app_module, "decrypt_envelope", _raise_malformed_incoming_message)
+    monkeypatch.setattr(app_module, "save_message", _fail_if_called_save_message)
+    monkeypatch.setattr(app, "_send_delivery_ack", _fail_if_called_send_ack)
+    monkeypatch.setattr(
+        app_module.log,
+        "warning",
+        lambda *args, **kwargs: warning_events.append((args, kwargs)),
+    )
+
+    await app._handle_incoming_message(envelope.model_dump())
+
+    assert warning_events
+    assert warning_events[0][0][0] == "incoming_message_malformed"
+
+
 def test_invalid_peer_bundle_log_key_uses_bounded_prefix_and_length() -> None:
     app = IMApp("https://example.test", "alice")
     bundle_a = SimpleNamespace(
@@ -2282,3 +2372,21 @@ async def _async_value(value: object) -> object:
 
 async def _async_noop(*_args, **_kwargs) -> None:
     return None
+
+
+def _raise_local_storage_security_error(**_kwargs: object) -> str:
+    raise LocalStorageSecurityError("tampered")
+
+
+def _raise_malformed_incoming_message(**_kwargs: object) -> str:
+    raise ValueError("bad ciphertext")
+
+
+async def _fail_if_called_save_message(**_kwargs: object) -> None:
+    msg = "save_message should not be called"
+    raise AssertionError(msg)
+
+
+async def _fail_if_called_send_ack(*_args: object, **_kwargs: object) -> None:
+    msg = "send_delivery_ack should not be called"
+    raise AssertionError(msg)

@@ -12,9 +12,11 @@ from client.application.runtime import ClientRuntime
 from client.application.websocket_orchestrator import (
     ConversationRefreshProjection,
     IncomingMessageApplied,
+    IncomingMessageRejected,
     IncomingMessageStoreFailure,
     IncomingSessionPrepared,
     apply_delivery_ack,
+    decrypt_incoming_message,
     prepare_incoming_session,
     project_incoming_plaintext,
     send_delivery_ack,
@@ -415,6 +417,59 @@ async def test_project_incoming_plaintext_skips_refresh_lookup_when_not_needed()
         key_changed=False,
     )
     assert unread_updates == ["conv-1"]
+
+
+def test_decrypt_incoming_message_returns_plaintext() -> None:
+    warnings: list[dict[str, object]] = []
+
+    result = decrypt_incoming_message(
+        envelope=_envelope(),
+        recv_chain=object(),
+        replay_protector=object(),
+        decrypt_envelope_fn=lambda **_kwargs: "hello",
+        log_warning=lambda **kwargs: warnings.append(kwargs),
+    )
+
+    assert result == "hello"
+    assert warnings == []
+
+
+def test_decrypt_incoming_message_returns_rejected_marker_for_security_error() -> None:
+    warnings: list[dict[str, object]] = []
+
+    def _raise_security(**_kwargs: object) -> str:
+        raise LocalStorageSecurityError("tampered")
+
+    result = decrypt_incoming_message(
+        envelope=_envelope(),
+        recv_chain=object(),
+        replay_protector=object(),
+        decrypt_envelope_fn=_raise_security,
+        log_warning=lambda **kwargs: warnings.append(kwargs),
+    )
+
+    assert result == IncomingMessageRejected(kind="security")
+    assert warnings
+    assert warnings[0]["event"] == "incoming_message_rejected"
+
+
+def test_decrypt_incoming_message_returns_rejected_marker_for_malformed_message() -> None:
+    warnings: list[dict[str, object]] = []
+
+    def _raise_malformed(**_kwargs: object) -> str:
+        raise ValueError("bad ciphertext")
+
+    result = decrypt_incoming_message(
+        envelope=_envelope(),
+        recv_chain=object(),
+        replay_protector=object(),
+        decrypt_envelope_fn=_raise_malformed,
+        log_warning=lambda **kwargs: warnings.append(kwargs),
+    )
+
+    assert result == IncomingMessageRejected(kind="malformed")
+    assert warnings
+    assert warnings[0]["event"] == "incoming_message_malformed"
 
 
 async def _noop_save_message(**_kwargs: object) -> None:

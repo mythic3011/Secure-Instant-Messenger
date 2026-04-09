@@ -30,8 +30,10 @@ from client.application.register_orchestrator import (
 )
 from client.application.runtime import ClientRuntime
 from client.application.websocket_orchestrator import (
+    IncomingMessageRejected,
     IncomingSessionPrepared,
     apply_delivery_ack,
+    decrypt_incoming_message,
     prepare_incoming_session,
     project_incoming_plaintext,
     send_delivery_ack,
@@ -42,6 +44,7 @@ __all__ = [
     "ClientRuntime",
     "ConversationListProjection",
     "ConversationSelection",
+    "IncomingMessageRejected",
     "IncomingSessionPrepared",
     "build_conversation_summaries",
     "build_send_message_context",
@@ -51,6 +54,7 @@ __all__ = [
     "load_chat_history_state",
     "map_send_message_result",
     "process_fetched_history_envelope",
+    "decrypt_incoming_message",
     "register_account",
     "RegistrationFailed",
     "RegistrationSucceeded",

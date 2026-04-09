@@ -53,6 +53,11 @@ class IncomingSessionPrepared:
     key_changed: bool
 
 
+@dataclass(frozen=True)
+class IncomingMessageRejected:
+    kind: str
+
+
 async def apply_delivery_ack(
     *,
     payload: dict[str, Any],
@@ -313,3 +318,35 @@ async def prepare_incoming_session(
                 )
 
     return IncomingSessionPrepared(state=state, key_changed=key_changed)
+
+
+def decrypt_incoming_message(
+    *,
+    envelope: MessageEnvelope,
+    recv_chain: Any,
+    replay_protector: Any,
+    decrypt_envelope_fn: Callable[..., str],
+    log_warning: Callable[..., None],
+) -> str | IncomingMessageRejected:
+    try:
+        return decrypt_envelope_fn(
+            recv_chain=recv_chain,
+            envelope=envelope,
+            replay_protector=replay_protector,
+        )
+    except SecurityError as exc:
+        log_warning(
+            event="incoming_message_rejected",
+            conversation_id=envelope.conversation_id,
+            message_id=envelope.id,
+            error=type(exc).__name__,
+        )
+        return IncomingMessageRejected(kind="security")
+    except ValueError as exc:
+        log_warning(
+            event="incoming_message_malformed",
+            conversation_id=envelope.conversation_id,
+            message_id=envelope.id,
+            err=str(exc),
+        )
+        return IncomingMessageRejected(kind="malformed")

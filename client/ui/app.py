@@ -59,8 +59,10 @@ from client.application.friends_orchestrator import (
 )
 from client.application.register_orchestrator import RegistrationFailed, register_account
 from client.application.websocket_orchestrator import (
+    IncomingMessageRejected,
     IncomingMessageStoreFailure,
     apply_delivery_ack,
+    decrypt_incoming_message,
     prepare_incoming_session,
     project_incoming_plaintext,
     send_delivery_ack,
@@ -935,27 +937,14 @@ class IMApp(App):
             return
         state = session_preparation.state
 
-        try:
-            plaintext = decrypt_envelope(
-                recv_chain=state.recv_chain,
-                envelope=envelope,
-                replay_protector=state.replay_protector,
-            )
-        except SecurityError as exc:
-            log.warning(
-                "incoming_message_rejected",
-                conversation_id=conv_id,
-                message_id=envelope.id,
-                error=type(exc).__name__,
-            )
-            return
-        except ValueError as exc:
-            log.warning(
-                "incoming_message_malformed",
-                conversation_id=conv_id,
-                message_id=envelope.id,
-                err=str(exc),
-            )
+        plaintext = decrypt_incoming_message(
+            envelope=envelope,
+            recv_chain=state.recv_chain,
+            replay_protector=state.replay_protector,
+            decrypt_envelope_fn=decrypt_envelope,
+            log_warning=lambda **kwargs: log.warning(kwargs.pop("event"), **kwargs),
+        )
+        if isinstance(plaintext, IncomingMessageRejected):
             return
 
         from client.ui.screens.chat import ChatScreen
