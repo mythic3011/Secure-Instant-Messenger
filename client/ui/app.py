@@ -60,7 +60,9 @@ from client.application.friends_orchestrator import (
 )
 from client.application.register_orchestrator import RegistrationFailed, register_account
 from client.application.websocket_orchestrator import (
+    IncomingMessageStoreFailure,
     apply_delivery_ack,
+    project_incoming_plaintext,
     send_delivery_ack,
 )
 from client.crypto.session import (
@@ -1066,43 +1068,33 @@ class IMApp(App):
         from client.ui.screens.chat import ChatScreen
 
         active_chat = self.screen if isinstance(self.screen, ChatScreen) else None
-
-        # Persist locally
-        try:
-            await save_message(
-                id=envelope.id,
-                conversation_id=conv_id,
-                sender_id=peer_id,
-                recipient_id=my_id,
-                counter=envelope.counter,
-                plaintext=plaintext,
-                sent_at=envelope.sent_at,
-                ttl_seconds=envelope.ttl_seconds,
-                delivery_status="delivered",
-            )
-        except (LocalStorageSecurityError, SecurityError) as exc:
-            log.warning(
-                "incoming_message_store_failed",
-                conversation_id=conv_id,
-                message_id=envelope.id,
-                error=type(exc).__name__,
-            )
-            if active_chat and active_chat.conversation_id == conv_id:
-                active_chat.set_banner(LOCAL_HISTORY_UNAVAILABLE)
-            return
-        self._persist_sessions()
-
-        peer_username = self._peer_usernames.get(peer_id, peer_id)
-        await upsert_conversation(
-            id=conv_id,
-            peer_id=peer_id,
-            peer_username=peer_username,
-            last_message_at=envelope.sent_at,
-            unread_count=0,  # will be incremented below if not active
+        projection = await project_incoming_plaintext(
+            runtime=self._runtime,
+            user_id=self._user_id,
+            envelope=envelope,
+            plaintext=plaintext,
+            peer_usernames=self._peer_usernames,
+            active_conversation_id=(active_chat.conversation_id if active_chat else None),
+            key_changed=key_changed,
+            trust_state_to_view_model_fn=self.trust_state_to_view_model,
+            persist_sessions=self._persist_sessions,
+            save_message_fn=save_message,
+            upsert_conversation_fn=upsert_conversation,
+            increment_unread_fn=increment_unread,
+            get_conversations_fn=get_conversations,
+            log_warning=lambda **kwargs: log.warning(kwargs.pop("event"), **kwargs),
         )
 
-        # Route to active chat or increment unread
-        if active_chat and active_chat.conversation_id == conv_id:
+        if isinstance(projection, IncomingMessageStoreFailure):
+            if projection.show_local_history_unavailable and active_chat is not None:
+                active_chat.set_banner(LOCAL_HISTORY_UNAVAILABLE)
+            return
+
+        if (
+            projection.delivered_to_active_chat
+            and active_chat
+            and active_chat.conversation_id == conv_id
+        ):
             active_chat.add_message(
                 peer_id,
                 plaintext,
@@ -1111,29 +1103,22 @@ class IMApp(App):
                 envelope.ttl_seconds,
                 is_mine=False,
             )
-            if key_changed:
+            if projection.key_changed:
                 active_chat.apply_send_result(
                     SendResult(
                         ok=False,
                         state=self.build_screen_state("blocked", KEY_CHANGED_BANNER),
                     )
                 )
-        else:
-            await increment_unread(conv_id)
+        elif projection.refresh is not None:
             for screen in self.screen_stack:
                 if isinstance(screen, ConversationListScreen):
-                    convs = await get_conversations()
-                    conv = next((c for c in convs if c["id"] == conv_id), None)
-                    if conv:
-                        trust_view_model = self.trust_state_to_view_model(conv_id)
-                        screen.refresh_conversation(
-                            conv_id,
-                            conv["unread_count"],
-                            requires_action=(
-                                trust_view_model.requires_action if trust_view_model else False
-                            ),
-                            primary_banner=(trust_view_model.banner if trust_view_model else None),
-                        )
+                    screen.refresh_conversation(
+                        projection.refresh.conversation_id,
+                        projection.refresh.unread_count,
+                        requires_action=projection.refresh.requires_action,
+                        primary_banner=projection.refresh.primary_banner,
+                    )
 
         # Send delivery ACK
         await self._send_delivery_ack(envelope.id, conv_id)

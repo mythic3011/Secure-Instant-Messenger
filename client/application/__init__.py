@@ -31,6 +31,7 @@ from client.application.register_orchestrator import (
 from client.application.runtime import ClientRuntime
 from client.application.websocket_orchestrator import (
     apply_delivery_ack,
+    project_incoming_plaintext,
     send_delivery_ack,
 )
 
@@ -51,6 +52,7 @@ __all__ = [
     "RegistrationFailed",
     "RegistrationSucceeded",
     "load_conversation_list_projection",
+    "project_incoming_plaintext",
     "send_message_state",
     "send_friend_request_state",
     "send_delivery_ack",

@@ -11,6 +11,10 @@ from textual.css.query import NoMatches
 
 from client.api.client import IMClientConnectionError, IMClientError
 from client.application.auth_orchestrator import AuthenticatedSession
+from client.application.websocket_orchestrator import (
+    ConversationRefreshProjection,
+    IncomingMessageApplied,
+)
 from client.crypto.session import (
     DHKeypair,
     IdentityKeyCache,
@@ -1065,6 +1069,135 @@ async def test_handle_ack_marks_message_delivered(monkeypatch: pytest.MonkeyPatc
     await app._handle_ack({"message_id": "msg-1"})
 
     assert updates == [("msg-1", "delivered")]
+
+
+@pytest.mark.asyncio
+async def test_incoming_projection_updates_active_chat(monkeypatch: pytest.MonkeyPatch) -> None:
+    app = IMApp("https://example.test", "alice")
+    app._user_id = "alice-id"
+    app._runtime.client = _as_any(SimpleNamespace())
+    app._peer_usernames["bob-id"] = "bob"
+    chat = ChatScreen("conv-1", "bob-id", "bob", "alice-id")
+    app._screen_stack.append(chat)  # type: ignore[attr-defined]
+    added: list[tuple[tuple[object, ...], dict[str, object]]] = []
+    send_results: list[SendResult] = []
+
+    envelope = MessageEnvelope(
+        id="msg-1",
+        sender_id="bob-id",
+        recipient_id="alice-id",
+        conversation_id="conv-1",
+        counter=0,
+        nonce_b64=base64.b64encode(b"0" * 12).decode(),
+        ciphertext_b64=base64.b64encode(b"cipher").decode(),
+        chain_index=0,
+        sent_at=100,
+    )
+
+    monkeypatch.setattr(app_module.MessageEnvelope, "model_validate", lambda _payload: envelope)
+    monkeypatch.setattr(app_module, "decrypt_envelope", lambda **_kwargs: "hello")
+    monkeypatch.setattr(
+        app_module,
+        "project_incoming_plaintext",
+        lambda **_kwargs: _async_value(
+            IncomingMessageApplied(
+                delivered_to_active_chat=True,
+                key_changed=True,
+            )
+        ),
+    )
+    monkeypatch.setattr(chat, "add_message", lambda *args, **kwargs: added.append((args, kwargs)))
+    monkeypatch.setattr(chat, "apply_send_result", lambda result: send_results.append(result))
+    monkeypatch.setattr(app, "_send_delivery_ack", lambda *_args, **_kwargs: _async_noop())
+
+    session = SimpleNamespace(
+        session_key=SimpleNamespace(peer_id="bob-id"),
+        recv_chain=object(),
+        replay_protector=object(),
+        identity_key_cache=IdentityKeyCache(),
+    )
+    app._runtime.sessions["conv-1"] = cast(Any, session)
+
+    await app._handle_incoming_message({"id": "msg-1"})
+
+    assert added == [(("bob-id", "hello", 100, "delivered", None), {"is_mine": False})]
+    assert send_results
+    assert send_results[0].state.primary_banner is not None
+    assert send_results[0].state.primary_banner.code == "key_changed"
+
+
+@pytest.mark.asyncio
+async def test_incoming_projection_refreshes_conversation_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = IMApp("https://example.test", "alice")
+    app._user_id = "alice-id"
+    app._runtime.client = _as_any(SimpleNamespace())
+    app._peer_usernames["bob-id"] = "bob"
+    app._screen_stack.append(_FakeLoginScreen())  # type: ignore[attr-defined]
+    conversation_screen = ConversationListScreen("alice")
+    refreshed: list[tuple[tuple[object, ...], dict[str, object]]] = []
+    app._screen_stack.append(conversation_screen)  # type: ignore[attr-defined]
+
+    envelope = MessageEnvelope(
+        id="msg-1",
+        sender_id="bob-id",
+        recipient_id="alice-id",
+        conversation_id="conv-1",
+        counter=0,
+        nonce_b64=base64.b64encode(b"0" * 12).decode(),
+        ciphertext_b64=base64.b64encode(b"cipher").decode(),
+        chain_index=0,
+        sent_at=100,
+    )
+    banner = UIBanner(
+        code="trust_unverified",
+        severity="warning",
+        title="verify",
+        message="verify",
+    )
+
+    monkeypatch.setattr(app_module.MessageEnvelope, "model_validate", lambda _payload: envelope)
+    monkeypatch.setattr(app_module, "decrypt_envelope", lambda **_kwargs: "hello")
+    monkeypatch.setattr(
+        app_module,
+        "project_incoming_plaintext",
+        lambda **_kwargs: _async_value(
+            IncomingMessageApplied(
+                delivered_to_active_chat=False,
+                key_changed=False,
+                refresh=ConversationRefreshProjection(
+                    conversation_id="conv-1",
+                    unread_count=3,
+                    requires_action=True,
+                    primary_banner=banner,
+                ),
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        conversation_screen,
+        "refresh_conversation",
+        lambda *args, **kwargs: refreshed.append((args, kwargs)),
+    )
+    monkeypatch.setattr(app, "_send_delivery_ack", lambda *_args, **_kwargs: _async_noop())
+
+    session = SimpleNamespace(
+        session_key=SimpleNamespace(peer_id="bob-id"),
+        recv_chain=object(),
+        replay_protector=object(),
+        identity_key_cache=IdentityKeyCache(),
+    )
+    app._runtime.sessions["conv-1"] = cast(Any, session)
+
+    await app._handle_incoming_message({"id": "msg-1"})
+
+    assert refreshed == [
+        (
+            ("conv-1", 3),
+            {"requires_action": True, "primary_banner": banner},
+        )
+    ]
 
 
 @pytest.mark.asyncio

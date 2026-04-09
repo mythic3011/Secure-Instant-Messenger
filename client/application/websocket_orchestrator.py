@@ -1,13 +1,36 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
 
 from client.api.client import IMClientError
 from client.application.runtime import ClientRuntime
-from shared.protocol import DeliveryAck
+from client.crypto.session import LocalStorageSecurityError, SecurityError
+from client.ui.contracts import UIBanner
+from shared.protocol import DeliveryAck, DeliveryStatus, MessageEnvelope
+
+
+@dataclass(frozen=True)
+class ConversationRefreshProjection:
+    conversation_id: str
+    unread_count: int
+    requires_action: bool
+    primary_banner: UIBanner | None
+
+
+@dataclass(frozen=True)
+class IncomingMessageApplied:
+    delivered_to_active_chat: bool
+    key_changed: bool
+    refresh: ConversationRefreshProjection | None = None
+
+
+@dataclass(frozen=True)
+class IncomingMessageStoreFailure:
+    show_local_history_unavailable: bool
 
 
 async def apply_delivery_ack(
@@ -45,3 +68,80 @@ async def send_delivery_ack(
             message_id=message_id,
             err=str(exc),
         )
+
+
+async def project_incoming_plaintext(
+    *,
+    runtime: ClientRuntime,
+    user_id: str | None,
+    envelope: MessageEnvelope,
+    plaintext: str,
+    peer_usernames: dict[str, str],
+    active_conversation_id: str | None,
+    key_changed: bool,
+    trust_state_to_view_model_fn: Callable[[str], Any | None],
+    persist_sessions: Callable[[], None],
+    save_message_fn: Callable[..., Awaitable[None]],
+    upsert_conversation_fn: Callable[..., Awaitable[None]],
+    increment_unread_fn: Callable[[str], Awaitable[None]],
+    get_conversations_fn: Callable[[], Awaitable[list[dict[str, Any]]]],
+    log_warning: Callable[..., None],
+) -> IncomingMessageApplied | IncomingMessageStoreFailure:
+    conv_id = envelope.conversation_id
+    peer_id = envelope.sender_id
+    my_id = user_id or runtime.username
+    is_active = active_conversation_id == conv_id
+
+    try:
+        await save_message_fn(
+            id=envelope.id,
+            conversation_id=conv_id,
+            sender_id=peer_id,
+            recipient_id=my_id,
+            counter=envelope.counter,
+            plaintext=plaintext,
+            sent_at=envelope.sent_at,
+            ttl_seconds=envelope.ttl_seconds,
+            delivery_status=DeliveryStatus.DELIVERED.value,
+        )
+    except (LocalStorageSecurityError, SecurityError) as exc:
+        log_warning(
+            event="incoming_message_store_failed",
+            conversation_id=conv_id,
+            message_id=envelope.id,
+            error=type(exc).__name__,
+        )
+        return IncomingMessageStoreFailure(show_local_history_unavailable=is_active)
+
+    persist_sessions()
+    await upsert_conversation_fn(
+        id=conv_id,
+        peer_id=peer_id,
+        peer_username=peer_usernames.get(peer_id, peer_id),
+        last_message_at=envelope.sent_at,
+        unread_count=0,
+    )
+
+    if is_active:
+        return IncomingMessageApplied(
+            delivered_to_active_chat=True,
+            key_changed=key_changed,
+        )
+
+    await increment_unread_fn(conv_id)
+    conversations = await get_conversations_fn()
+    conversation = next((c for c in conversations if c["id"] == conv_id), None)
+    if conversation is None:
+        return IncomingMessageApplied(delivered_to_active_chat=False, key_changed=key_changed)
+
+    trust_view_model = trust_state_to_view_model_fn(conv_id)
+    return IncomingMessageApplied(
+        delivered_to_active_chat=False,
+        key_changed=key_changed,
+        refresh=ConversationRefreshProjection(
+            conversation_id=conv_id,
+            unread_count=conversation["unread_count"],
+            requires_action=(trust_view_model.requires_action if trust_view_model else False),
+            primary_banner=(trust_view_model.banner if trust_view_model else None),
+        ),
+    )
