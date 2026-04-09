@@ -260,7 +260,7 @@ async def test_history_sync_processes_oldest_peer_messages_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app = IMApp("https://example.test", "alice")
-    app._client = _as_any(SimpleNamespace(fetch_messages=None))
+    app._runtime.client = _as_any(SimpleNamespace(fetch_messages=None))
     app._user_id = "alice-id"
     processed: list[str] = []
 
@@ -284,7 +284,7 @@ async def test_history_sync_processes_oldest_peer_messages_only(
     async def _store_history(envelope: MessageEnvelope) -> None:
         processed.append(envelope.id)
 
-    monkeypatch.setattr(app._client, "fetch_messages", _fetch_messages)
+    monkeypatch.setattr(app._runtime.client, "fetch_messages", _fetch_messages)
     monkeypatch.setattr(app, "_store_fetched_history_envelope", _store_history)
 
     await app._sync_chat_history_from_server("conv-1")
@@ -297,7 +297,7 @@ async def test_history_sync_pages_all_messages_oldest_to_newest(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app = IMApp("https://example.test", "alice")
-    app._client = _as_any(SimpleNamespace(fetch_messages=None))
+    app._runtime.client = _as_any(SimpleNamespace(fetch_messages=None))
     app._user_id = "alice-id"
     processed: list[str] = []
     cursors: list[str | None] = []
@@ -336,7 +336,7 @@ async def test_history_sync_pages_all_messages_oldest_to_newest(
     async def _store_history(envelope: MessageEnvelope) -> None:
         processed.append(envelope.id)
 
-    monkeypatch.setattr(app._client, "fetch_messages", _fetch_messages)
+    monkeypatch.setattr(app._runtime.client, "fetch_messages", _fetch_messages)
     monkeypatch.setattr(app, "_store_fetched_history_envelope", _store_history)
 
     await app._sync_chat_history_from_server("conv-1")
@@ -350,9 +350,9 @@ async def test_store_fetched_history_envelope_bootstraps_session_and_persists(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app = IMApp("https://example.test", "alice")
-    app._client = _as_any(SimpleNamespace(get_keys=None, send_ack=None))
+    app._runtime.client = _as_any(SimpleNamespace(get_keys=None, send_ack=None))
     app._user_id = "alice-id"
-    app._local_keys = _as_any(SimpleNamespace(identity_kp=object(), dh_kp=object()))
+    app._runtime.local_keys = _as_any(SimpleNamespace(identity_kp=object(), dh_kp=object()))
     app._peer_usernames = {"bob-id": "bob"}
     persisted: list[str] = []
     saved_messages: list[dict[str, object]] = []
@@ -389,8 +389,8 @@ async def test_store_fetched_history_envelope_bootstraps_session_and_persists(
     async def _send_ack(ack) -> None:
         acked.append((ack.message_id, ack.conversation_id))
 
-    monkeypatch.setattr(app._client, "get_keys", _get_keys)
-    monkeypatch.setattr(app._client, "send_ack", _send_ack)
+    monkeypatch.setattr(app._runtime.client, "get_keys", _get_keys)
+    monkeypatch.setattr(app._runtime.client, "send_ack", _send_ack)
     monkeypatch.setattr(
         app_module,
         "derive_session_key_as_responder",
@@ -412,7 +412,7 @@ async def test_store_fetched_history_envelope_bootstraps_session_and_persists(
 
     await app._store_fetched_history_envelope(envelope)
 
-    assert "conv-1" in app._sessions
+    assert "conv-1" in app._runtime.sessions
     assert saved_messages == [
         {
             "id": "msg-1",
@@ -436,9 +436,9 @@ async def test_store_fetched_history_envelope_invalid_bootstrap_material_is_skip
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app = IMApp("https://example.test", "alice")
-    app._client = _as_any(SimpleNamespace(get_keys=None, send_ack=None))
+    app._runtime.client = _as_any(SimpleNamespace(get_keys=None, send_ack=None))
     app._user_id = "alice-id"
-    app._local_keys = _as_any(SimpleNamespace(identity_kp=object(), dh_kp=object()))
+    app._runtime.local_keys = _as_any(SimpleNamespace(identity_kp=object(), dh_kp=object()))
     app._peer_usernames = {"bob-id": "bob"}
     warning_events: list[tuple[tuple, dict]] = []
     saved_messages: list[dict[str, object]] = []
@@ -469,8 +469,8 @@ async def test_store_fetched_history_envelope_invalid_bootstrap_material_is_skip
     async def _send_ack(ack) -> None:
         acked.append((ack.message_id, ack.conversation_id))
 
-    monkeypatch.setattr(app._client, "get_keys", _get_keys)
-    monkeypatch.setattr(app._client, "send_ack", _send_ack)
+    monkeypatch.setattr(app._runtime.client, "get_keys", _get_keys)
+    monkeypatch.setattr(app._runtime.client, "send_ack", _send_ack)
     monkeypatch.setattr(app_module, "save_message", _save_message)
     monkeypatch.setattr(
         app_module.log,
@@ -480,7 +480,7 @@ async def test_store_fetched_history_envelope_invalid_bootstrap_material_is_skip
 
     await app._store_fetched_history_envelope(envelope)
 
-    assert "conv-1" not in app._sessions
+    assert "conv-1" not in app._runtime.sessions
     assert saved_messages == []
     assert acked == []
     assert warning_events
@@ -490,7 +490,7 @@ async def test_store_fetched_history_envelope_invalid_bootstrap_material_is_skip
 @pytest.mark.asyncio
 async def test_send_message_missing_storage_key_is_handled(monkeypatch: pytest.MonkeyPatch) -> None:
     app = IMApp("https://example.test", "alice")
-    app._client = SimpleNamespace(send_message=None)  # type: ignore[assignment]
+    app._runtime.client = SimpleNamespace(send_message=None)  # type: ignore[assignment]
     app._user_id = "alice"
     warning_events: list[tuple[tuple, dict]] = []
 
@@ -503,7 +503,7 @@ async def test_send_message_missing_storage_key_is_handled(monkeypatch: pytest.M
     async def _raise_save_message(**_kwargs) -> None:
         raise LocalStorageSecurityError("no storage key")
 
-    monkeypatch.setattr(app._client, "send_message", _send_message)
+    monkeypatch.setattr(app._runtime.client, "send_message", _send_message)
     monkeypatch.setattr(app, "_ensure_session", _ensure_session)
     monkeypatch.setattr(
         app_module,
@@ -560,7 +560,7 @@ async def test_send_message_session_failure_is_surfaces_truthfully(
     expected_message: str,
 ) -> None:
     app = IMApp("https://example.test", "alice")
-    app._client = SimpleNamespace(send_message=None)  # type: ignore[assignment]
+    app._runtime.client = SimpleNamespace(send_message=None)  # type: ignore[assignment]
     app._user_id = "alice"
 
     async def _raise_session(*_args, **_kwargs):
@@ -584,13 +584,13 @@ async def test_send_message_session_failure_is_surfaces_truthfully(
 @pytest.mark.asyncio
 async def test_ensure_session_propagates_key_fetch_failure() -> None:
     app = IMApp("https://example.test", "alice")
-    app._local_keys = SimpleNamespace(identity_kp=object(), dh_kp=object())  # type: ignore[assignment]
+    app._runtime.local_keys = SimpleNamespace(identity_kp=object(), dh_kp=object())  # type: ignore[assignment]
     app._peer_usernames["bob-id"] = "bob"
 
     async def _raise_get_keys(_username: str):
         raise _imclient_error(404, "Peer key unavailable")
 
-    app._client = _as_any(SimpleNamespace(get_keys=_raise_get_keys))
+    app._runtime.client = _as_any(SimpleNamespace(get_keys=_raise_get_keys))
 
     with pytest.raises(IMClientError, match="Peer key unavailable"):
         await app._ensure_session("conv-1", "bob-id")
@@ -601,7 +601,7 @@ async def test_send_message_invalid_peer_bundle_uses_generic_security_banner(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app = IMApp("https://example.test", "alice")
-    app._client = SimpleNamespace(send_message=None)  # type: ignore[assignment]
+    app._runtime.client = SimpleNamespace(send_message=None)  # type: ignore[assignment]
     app._user_id = "alice"
 
     async def _raise_session(*_args, **_kwargs):
@@ -630,9 +630,9 @@ async def test_store_fetched_history_envelope_invalid_bundle_skips_without_side_
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app = IMApp("https://example.test", "alice")
-    app._client = _as_any(SimpleNamespace(get_keys=None, send_ack=None))
+    app._runtime.client = _as_any(SimpleNamespace(get_keys=None, send_ack=None))
     app._user_id = "alice-id"
-    app._local_keys = _as_any(SimpleNamespace(identity_kp=object(), dh_kp=object()))
+    app._runtime.local_keys = _as_any(SimpleNamespace(identity_kp=object(), dh_kp=object()))
     app._peer_usernames = {"bob-id": "bob"}
     warning_events: list[tuple[tuple, dict]] = []
     saved_messages: list[dict[str, object]] = []
@@ -664,8 +664,8 @@ async def test_store_fetched_history_envelope_invalid_bundle_skips_without_side_
     async def _send_ack(ack) -> None:
         acked.append((ack.message_id, ack.conversation_id))
 
-    monkeypatch.setattr(app._client, "get_keys", _get_keys)
-    monkeypatch.setattr(app._client, "send_ack", _send_ack)
+    monkeypatch.setattr(app._runtime.client, "get_keys", _get_keys)
+    monkeypatch.setattr(app._runtime.client, "send_ack", _send_ack)
     monkeypatch.setattr(app_module, "save_message", _save_message)
     monkeypatch.setattr(app, "_persist_sessions", lambda: persisted.append("persist"))
     monkeypatch.setattr(
@@ -676,7 +676,7 @@ async def test_store_fetched_history_envelope_invalid_bundle_skips_without_side_
 
     await app._store_fetched_history_envelope(envelope)
 
-    assert "conv-1" not in app._sessions
+    assert "conv-1" not in app._runtime.sessions
     assert saved_messages == []
     assert acked == []
     assert persisted == []
@@ -688,9 +688,9 @@ async def test_store_fetched_history_envelope_rejects_mismatched_peer_binding(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app = IMApp("https://example.test", "alice")
-    app._client = _as_any(SimpleNamespace(get_keys=None, send_ack=None))
+    app._runtime.client = _as_any(SimpleNamespace(get_keys=None, send_ack=None))
     app._user_id = "alice-id"
-    app._local_keys = _as_any(SimpleNamespace(identity_kp=object(), dh_kp=object()))
+    app._runtime.local_keys = _as_any(SimpleNamespace(identity_kp=object(), dh_kp=object()))
     app._peer_usernames = {"bob-id": "bob"}
     warning_events: list[tuple[tuple, dict]] = []
     acked: list[tuple[str, str]] = []
@@ -720,8 +720,8 @@ async def test_store_fetched_history_envelope_rejects_mismatched_peer_binding(
     async def _send_ack(ack) -> None:
         acked.append((ack.message_id, ack.conversation_id))
 
-    monkeypatch.setattr(app._client, "get_keys", _get_keys)
-    monkeypatch.setattr(app._client, "send_ack", _send_ack)
+    monkeypatch.setattr(app._runtime.client, "get_keys", _get_keys)
+    monkeypatch.setattr(app._runtime.client, "send_ack", _send_ack)
     monkeypatch.setattr(app, "_persist_sessions", lambda: persisted.append("persist"))
     monkeypatch.setattr(
         app_module.log,
@@ -731,7 +731,7 @@ async def test_store_fetched_history_envelope_rejects_mismatched_peer_binding(
 
     await app._store_fetched_history_envelope(envelope)
 
-    assert "conv-1" not in app._sessions
+    assert "conv-1" not in app._runtime.sessions
     assert acked == []
     assert persisted == []
     assert warning_events
@@ -753,9 +753,9 @@ async def test_incoming_rekey_refresh_invalid_bundle_keeps_existing_session(
         replay_protector=object(),
         identity_key_cache=cache,
     )
-    app._sessions["conv-1"] = cast(Any, session)
+    app._runtime.sessions["conv-1"] = cast(Any, session)
     app._user_id = "alice-id"
-    app._client = _as_any(SimpleNamespace(get_keys=None))
+    app._runtime.client = _as_any(SimpleNamespace(get_keys=None))
     app._peer_usernames["bob-id"] = "bob"
     app._screen_stack.append(_FakeLoginScreen())  # type: ignore[attr-defined]
 
@@ -782,7 +782,7 @@ async def test_incoming_rekey_refresh_invalid_bundle_keeps_existing_session(
             uploaded_at=123,
         )
 
-    monkeypatch.setattr(app._client, "get_keys", _get_keys)
+    monkeypatch.setattr(app._runtime.client, "get_keys", _get_keys)
     monkeypatch.setattr(app_module, "decrypt_envelope", lambda **_kwargs: "hello")
 
     async def _save_message(**_kwargs) -> None:
@@ -822,8 +822,8 @@ async def test_incoming_bootstrap_rejects_mismatched_peer_binding(
     warning_events: list[tuple[tuple, dict]] = []
     saved_messages: list[dict[str, object]] = []
     app._user_id = "alice-id"
-    app._local_keys = _as_any(SimpleNamespace(identity_kp=object(), dh_kp=object()))
-    app._client = _as_any(SimpleNamespace(get_keys=None))
+    app._runtime.local_keys = _as_any(SimpleNamespace(identity_kp=object(), dh_kp=object()))
+    app._runtime.client = _as_any(SimpleNamespace(get_keys=None))
     app._peer_usernames["bob-id"] = "bob"
     app._screen_stack.append(_FakeLoginScreen())  # type: ignore[attr-defined]
 
@@ -856,7 +856,7 @@ async def test_incoming_bootstrap_rejects_mismatched_peer_binding(
     async def _save_message(**kwargs) -> None:
         saved_messages.append(kwargs)
 
-    monkeypatch.setattr(app._client, "get_keys", _get_keys)
+    monkeypatch.setattr(app._runtime.client, "get_keys", _get_keys)
     monkeypatch.setattr(app_module, "save_message", _save_message)
     monkeypatch.setattr(
         app_module.log,
@@ -866,7 +866,7 @@ async def test_incoming_bootstrap_rejects_mismatched_peer_binding(
 
     await app._handle_incoming_message(envelope.model_dump())
 
-    assert "conv-1" not in app._sessions
+    assert "conv-1" not in app._runtime.sessions
     assert saved_messages == []
     assert warning_events
     assert warning_events[0][0][0] == "incoming_peer_bundle_rejected"
@@ -887,9 +887,9 @@ async def test_incoming_rekey_refresh_rejects_mismatched_peer_binding(
         replay_protector=object(),
         identity_key_cache=cache,
     )
-    app._sessions["conv-1"] = cast(Any, session)
+    app._runtime.sessions["conv-1"] = cast(Any, session)
     app._user_id = "alice-id"
-    app._client = _as_any(SimpleNamespace(get_keys=None))
+    app._runtime.client = _as_any(SimpleNamespace(get_keys=None))
     app._peer_usernames["bob-id"] = "bob"
     app._screen_stack.append(_FakeLoginScreen())  # type: ignore[attr-defined]
 
@@ -918,7 +918,7 @@ async def test_incoming_rekey_refresh_rejects_mismatched_peer_binding(
             uploaded_at=123,
         )
 
-    monkeypatch.setattr(app._client, "get_keys", _get_keys)
+    monkeypatch.setattr(app._runtime.client, "get_keys", _get_keys)
     monkeypatch.setattr(app_module, "decrypt_envelope", lambda **_kwargs: "hello")
 
     async def _save_message(**_kwargs) -> None:
@@ -992,7 +992,7 @@ def test_should_log_invalid_peer_bundle_evicts_oldest_entry() -> None:
 @pytest.mark.asyncio
 async def test_security_ui_paths_do_not_silently_swallow(monkeypatch: pytest.MonkeyPatch) -> None:
     app = IMApp("https://example.test", "alice")
-    app._client = _as_any(SimpleNamespace(send_message=None))
+    app._runtime.client = _as_any(SimpleNamespace(send_message=None))
     app._user_id = "alice"
     warnings: list[tuple[tuple, dict]] = []
 
@@ -1009,7 +1009,7 @@ async def test_security_ui_paths_do_not_silently_swallow(monkeypatch: pytest.Mon
         raise LocalStorageSecurityError("key unavailable")
 
     monkeypatch.setattr("client.state.store.get_messages", _raise_get_messages)
-    monkeypatch.setattr(app._client, "send_message", _send_message)
+    monkeypatch.setattr(app._runtime.client, "send_message", _send_message)
     monkeypatch.setattr(app, "_ensure_session", _ensure_session)
     monkeypatch.setattr(
         app_module,
@@ -1063,7 +1063,7 @@ async def test_friends_pending_load_failure_is_shown(
     async def _raise_pending(*_args, **_kwargs):
         raise exc_factory()
 
-    app._client = _as_any(
+    app._runtime.client = _as_any(
         SimpleNamespace(
             list_pending_requests=_raise_pending,
         )
@@ -1088,7 +1088,7 @@ async def test_friends_pending_load_ignores_screen_change_after_await(
         return app_module.PendingRequestsLoaded(requests=[{"id": "r1", "sender_name": "bob"}])
 
     monkeypatch.setattr(app_module, "execute_load_pending_requests", _load_pending)
-    app._client = _as_any(SimpleNamespace())
+    app._runtime.client = _as_any(SimpleNamespace())
 
     await app.on_friends_screen__load_pending(SimpleNamespace())
 
@@ -1114,7 +1114,7 @@ async def test_friends_pending_load_propagates_unexpected_screen_contract_failur
         return app_module.PendingRequestsLoaded(requests=[{"id": "r1", "sender_name": "bob"}])
 
     monkeypatch.setattr(app_module, "execute_load_pending_requests", _load_pending)
-    app._client = _as_any(SimpleNamespace())
+    app._runtime.client = _as_any(SimpleNamespace())
 
     with pytest.raises(RuntimeError, match="broken friends screen"):
         await app.on_friends_screen__load_pending(SimpleNamespace())
@@ -1233,14 +1233,14 @@ async def test_logout_propagates_unexpected_client_error(
         exited.append(_args)
         return None
 
-    app._client = _as_any(SimpleNamespace(logout=_raise_logout, __aexit__=_noop_aexit))
+    app._runtime.client = _as_any(SimpleNamespace(logout=_raise_logout, __aexit__=_noop_aexit))
     monkeypatch.setattr(app, "pop_screen", lambda: popped.append(True))
 
     with pytest.raises(ValueError, match="unexpected bug"):
         await app.on_conversation_list_screen_logout(ConversationListScreen.Logout())
 
     assert exited == [(None, None, None)]
-    assert app._client is None
+    assert app._runtime.client is None
     assert popped == []
 
 
@@ -1734,7 +1734,7 @@ async def test_friend_accept_server_error_is_shown(monkeypatch: pytest.MonkeyPat
     async def _raise_handle(*_args, **_kwargs):
         raise _imclient_error(409, "Already handled")
 
-    app._client = _as_any(
+    app._runtime.client = _as_any(
         SimpleNamespace(
             handle_friend_request=_raise_handle,
             list_pending_requests=None,
@@ -1756,7 +1756,9 @@ async def test_friend_accept_refreshes_existing_conversation_lists_for_acceptor(
     conversation_screen = ConversationListScreen("alice")
     app._screen_stack.append(conversation_screen)  # type: ignore[attr-defined]
     app._screen_stack.append(friends)  # type: ignore[attr-defined]
-    app._client = _as_any(SimpleNamespace(handle_friend_request=None, list_pending_requests=None))
+    app._runtime.client = _as_any(
+        SimpleNamespace(handle_friend_request=None, list_pending_requests=None)
+    )
 
     async def _execute_handle_friend_request(*_args, **_kwargs):
         return FriendRequestHandled(
@@ -1809,7 +1811,7 @@ async def test_friend_send_request_network_error_is_shown(monkeypatch: pytest.Mo
     async def _raise_send(*_args, **_kwargs):
         raise httpx.ConnectError("offline")
 
-    app._client = _as_any(SimpleNamespace(send_friend_request=_raise_send))
+    app._runtime.client = _as_any(SimpleNamespace(send_friend_request=_raise_send))
 
     await app.on_friends_screen_send_request(SimpleNamespace(username="bob"))
 
@@ -1826,7 +1828,7 @@ async def test_friend_decline_network_error_is_shown(monkeypatch: pytest.MonkeyP
     async def _raise_handle(*_args, **_kwargs):
         raise httpx.ConnectError("offline")
 
-    app._client = _as_any(
+    app._runtime.client = _as_any(
         SimpleNamespace(
             handle_friend_request=_raise_handle,
             list_pending_requests=None,
@@ -1887,7 +1889,7 @@ async def test_login_blocks_transition_on_initial_websocket_failure(
 
     assert login_screen.error.value == "Login failed: WebSocket authentication failed."
     assert showed_conversations is False
-    assert app._client is None
+    assert app._runtime.client is None
 
 
 @pytest.mark.asyncio
@@ -1902,7 +1904,7 @@ async def test_login_waits_for_initial_websocket_startup_before_showing_conversa
 
     async def _login_into_runtime(*_args, **_kwargs):
         await ready.wait()
-        app._client = fake_client
+        app._runtime.client = fake_client
         return AuthenticatedSession(
             password=TEST_ACCOUNT_PASSWORD,
             user_id="alice-id",
@@ -1958,7 +1960,7 @@ async def test_show_conversations_syncs_server_rows_and_rehydrates_peer_map(
     synced_rows: list[dict[str, object]] = []
     pushed_screens: list[object] = []
     populated: list[list[ConversationSummaryViewModel]] = []
-    app._client = _as_any(
+    app._runtime.client = _as_any(
         SimpleNamespace(
             list_conversations=lambda: _async_value(
                 SimpleNamespace(

@@ -237,46 +237,6 @@ class IMApp(App):
         if self._runtime.local_keys and self._password and self._runtime.username:
             save_sessions(self._runtime.username, self._password, self._runtime.sessions)
 
-    @property
-    def _client(self) -> IMClient | None:
-        return self._runtime.client
-
-    @_client.setter
-    def _client(self, value: IMClient | None) -> None:
-        self._runtime.client = value
-
-    @property
-    def _username(self) -> str:
-        return self._runtime.username
-
-    @_username.setter
-    def _username(self, value: str) -> None:
-        self._runtime.username = value
-
-    @property
-    def _local_keys(self) -> LocalKeys | None:
-        return self._runtime.local_keys
-
-    @_local_keys.setter
-    def _local_keys(self, value: LocalKeys | None) -> None:
-        self._runtime.local_keys = value
-
-    @property
-    def _sessions(self) -> dict[str, SessionState]:
-        return self._runtime.sessions
-
-    @_sessions.setter
-    def _sessions(self, value: dict[str, SessionState]) -> None:
-        self._runtime.sessions = value
-
-    @property
-    def _counters(self) -> dict[str, int]:
-        return self._runtime.counters
-
-    @_counters.setter
-    def _counters(self, value: dict[str, int]) -> None:
-        self._runtime.counters = value
-
     @staticmethod
     def _rehydrate_outbound_counters(sessions: dict[str, SessionState]) -> dict[str, int]:
         return {
