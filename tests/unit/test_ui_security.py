@@ -10,6 +10,7 @@ import pytest
 from textual.css.query import NoMatches
 
 from client.api.client import IMClientConnectionError, IMClientError
+from client.application.auth_orchestrator import AuthenticatedSession
 from client.crypto.session import (
     DHKeypair,
     IdentityKeyCache,
@@ -35,7 +36,6 @@ from client.ui.screens.friends import FriendsScreen
 from client.ui.screens.login import LoginScreen
 from client.ui.screens.settings import SettingsScreen
 from client.use_cases.friends import FriendRequestHandled
-from client.use_cases.login import LoginSucceeded
 from shared.protocol import FetchMessagesResponse, FriendRequestStatus, MessageEnvelope
 from tests.secrets import TEST_ACCOUNT_PASSWORD
 
@@ -1900,18 +1900,15 @@ async def test_login_waits_for_initial_websocket_startup_before_showing_conversa
     ready = asyncio.Event()
     fake_client = _as_any(object())
 
-    async def _execute_login_handshake(*_args, **_kwargs):
+    async def _login_into_runtime(*_args, **_kwargs):
         await ready.wait()
-        return LoginSucceeded(
-            client=fake_client,
-            username="alice",
+        app._client = fake_client
+        return AuthenticatedSession(
             password=TEST_ACCOUNT_PASSWORD,
             user_id="alice-id",
-            local_keys=object(),
-            sessions={},
         )
 
-    monkeypatch.setattr(app_module, "execute_login_handshake", _execute_login_handshake)
+    monkeypatch.setattr(app_module, "login_into_runtime", _login_into_runtime)
 
     showed_conversations = False
 
@@ -1941,29 +1938,16 @@ async def test_login_waits_for_initial_websocket_startup_before_showing_conversa
     assert showed_conversations is True
 
 
-def test_apply_login_result_rehydrates_counters_idempotently() -> None:
-    app = IMApp("https://example.test", "alice")
+def test_rehydrate_outbound_counters_is_idempotent() -> None:
     sessions = {
         "conv-1": SimpleNamespace(next_outbound_counter=3),
         "conv-2": SimpleNamespace(next_outbound_counter=0),
     }
-    result = LoginSucceeded(
-        client=_as_any(object()),
-        username="alice",
-        password=TEST_ACCOUNT_PASSWORD,
-        user_id="alice-id",
-        local_keys=object(),
-        sessions=cast(Any, sessions),
-    )
+    counters_after_first_apply = IMApp._rehydrate_outbound_counters(cast(Any, sessions))
+    counters_after_second_apply = IMApp._rehydrate_outbound_counters(cast(Any, sessions))
 
-    applied_once = app._apply_login_result(result=result, login_screen=_FakeLoginScreen())
-    counters_after_first_apply = dict(app._counters)
-    applied_twice = app._apply_login_result(result=result, login_screen=_FakeLoginScreen())
-
-    assert applied_once is True
-    assert applied_twice is True
     assert counters_after_first_apply == {"conv-1": 3, "conv-2": 0}
-    assert app._counters == {"conv-1": 3, "conv-2": 0}
+    assert counters_after_second_apply == {"conv-1": 3, "conv-2": 0}
 
 
 @pytest.mark.asyncio

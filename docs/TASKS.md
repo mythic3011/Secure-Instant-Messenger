@@ -74,17 +74,30 @@
 
 ### Post-freeze follow-ups
 
-| #   | Task                                                                       | Owner      | Status |
-| --- | -------------------------------------------------------------------------- | ---------- | ------ |
-| 4   | Client-side friendship-change push handling + conversation refresh (`#28`) | Unassigned | Open   |
-| 5   | Server-side requester notification after friend acceptance (`#29`)         | Unassigned | Open   |
-| 6   | Avoid noisy KeyboardInterrupt traceback on Windows client shutdown (`#21`) | Unassigned | Open   |
+| #   | Task                                                                    | Tracking  | Owner      | Status      |
+| --- | ----------------------------------------------------------------------- | --------- | ---------- | ----------- |
+| 4   | Client-side friendship-change push handling + conversation refresh      | Issue #28 | Unassigned | Open        |
+| 5   | Server-side requester notification after friend acceptance              | Issue #29 | Unassigned | Open        |
+| 6   | Avoid noisy KeyboardInterrupt traceback on Windows client shutdown      | Issue #21 | Unassigned | Open        |
+| 7   | Auth throttle refinement                                                | Issue #32 | Unassigned | Open        |
+| 8   | Peer bundle revocation / invalidation design                            | Issue #45 | Unassigned | Open        |
+| 9   | Rejected peer-bundle telemetry and operator visibility                  | Issue #46 | Unassigned | Open        |
+| 10  | Trust-boundary invariant tooling hardening                              | Issue #47 | Unassigned | Open        |
+| 11  | Client orchestration extraction for multi-UI support                    | Planned   | Unassigned | Planned     |
+| 12  | Web UI MVP scope and contract after orchestration extraction            | Planned   | Unassigned | Planned     |
+| 13  | Reverse proxy deployment baseline with Caddy                            | Planned   | Unassigned | Planned     |
+| 14  | Nginx parity docs for self-host topology                                | Planned   | Unassigned | Planned     |
+| 15  | Proxy-aware backend review for forwarded headers and WebSockets         | Planned   | Unassigned | Planned     |
 
 ### Operational note
 
 The old mixed-scope friend-refresh issue was closed and replaced by `#28` and
 `#29` so server notification and client refresh logic can be reviewed
 separately.
+
+Items `#32`, `#45`, `#46`, and `#47` are existing GitHub-tracked follow-ups.
+They stay visible here, but they are not the same execution track as the
+current client orchestration extraction or reverse-proxy planning work.
 
 ---
 
