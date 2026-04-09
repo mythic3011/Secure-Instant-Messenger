@@ -1038,6 +1038,36 @@ async def test_security_ui_paths_do_not_silently_swallow(monkeypatch: pytest.Mon
 
 
 @pytest.mark.asyncio
+async def test_handle_ack_ignores_missing_message_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    updates: list[tuple[str, str]] = []
+
+    async def _update_delivery_status(message_id: str, status: str) -> None:
+        updates.append((message_id, status))
+
+    monkeypatch.setattr(app_module, "update_delivery_status", _update_delivery_status)
+
+    app = IMApp("https://example.test", "alice")
+    await app._handle_ack({})
+
+    assert updates == []
+
+
+@pytest.mark.asyncio
+async def test_handle_ack_marks_message_delivered(monkeypatch: pytest.MonkeyPatch) -> None:
+    updates: list[tuple[str, str]] = []
+
+    async def _update_delivery_status(message_id: str, status: str) -> None:
+        updates.append((message_id, status))
+
+    monkeypatch.setattr(app_module, "update_delivery_status", _update_delivery_status)
+
+    app = IMApp("https://example.test", "alice")
+    await app._handle_ack({"message_id": "msg-1"})
+
+    assert updates == [("msg-1", "delivered")]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("exc_factory", "expected_error"),
     [

@@ -29,6 +29,10 @@ from client.application.register_orchestrator import (
     register_account,
 )
 from client.application.runtime import ClientRuntime
+from client.application.websocket_orchestrator import (
+    apply_delivery_ack,
+    send_delivery_ack,
+)
 
 __all__ = [
     "AuthenticatedSession",
@@ -49,9 +53,11 @@ __all__ = [
     "load_conversation_list_projection",
     "send_message_state",
     "send_friend_request_state",
+    "send_delivery_ack",
     "sync_conversations_from_server",
     "sync_chat_history_from_server",
     "open_conversation_transition",
     "trust_state_to_view_model",
     "trust_view_model_with_fingerprint",
+    "apply_delivery_ack",
 ]

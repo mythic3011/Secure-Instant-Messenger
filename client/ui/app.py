@@ -59,6 +59,10 @@ from client.application.friends_orchestrator import (
     send_friend_request_state,
 )
 from client.application.register_orchestrator import RegistrationFailed, register_account
+from client.application.websocket_orchestrator import (
+    apply_delivery_ack,
+    send_delivery_ack,
+)
 from client.crypto.session import (
     PEER_BUNDLE_BLOCKED_MESSAGE,
     IdentityKeyCache,
@@ -128,7 +132,6 @@ from client.use_cases.open_conversation import (
     execute_open_conversation,
 )
 from shared.protocol import (
-    DeliveryAck,
     FriendRequestPushPayload,
     MessageEnvelope,
 )
@@ -1136,29 +1139,18 @@ class IMApp(App):
         await self._send_delivery_ack(envelope.id, conv_id)
 
     async def _handle_ack(self, payload: dict) -> None:
-        message_id = payload.get("message_id")
-        if not message_id:
-            return
-        await update_delivery_status(message_id, "delivered")
+        await apply_delivery_ack(
+            payload=payload,
+            update_delivery_status_fn=update_delivery_status,
+        )
 
     async def _send_delivery_ack(self, message_id: str, conversation_id: str) -> None:
-        if self._runtime.client is None:
-            return
-        try:
-            await self._runtime.client.send_ack(
-                DeliveryAck(
-                    message_id=message_id,
-                    conversation_id=conversation_id,
-                )
-            )
-        except IMClientError as exc:
-            log.warning("delivery_ack_failed", message_id=message_id, err=str(exc))
-        except (httpx.ConnectError, httpx.TimeoutException, httpx.NetworkError) as exc:
-            log.warning(
-                "delivery_ack_network_error",
-                message_id=message_id,
-                err=str(exc),
-            )
+        await send_delivery_ack(
+            runtime=self._runtime,
+            message_id=message_id,
+            conversation_id=conversation_id,
+            log_warning=lambda **kwargs: log.warning(kwargs.pop("event"), **kwargs),
+        )
 
     # ------------------------------------------------------------------
     # Session establishment helper
