@@ -10,6 +10,10 @@ from client.application.chat_orchestrator import (
     trust_state_to_view_model,
     trust_view_model_with_fingerprint,
 )
+from client.application.conversation_orchestrator import (
+    ConversationSelection,
+    open_conversation_transition,
+)
 from client.application.friends_orchestrator import (
     handle_friend_request_action,
     handle_friend_request_push,
@@ -21,6 +25,7 @@ from client.application.runtime import ClientRuntime
 __all__ = [
     "AuthenticatedSession",
     "ClientRuntime",
+    "ConversationSelection",
     "build_conversation_summaries",
     "build_send_message_context",
     "handle_friend_request_action",
@@ -32,6 +37,7 @@ __all__ = [
     "send_message_state",
     "send_friend_request_state",
     "sync_chat_history_from_server",
+    "open_conversation_transition",
     "trust_state_to_view_model",
     "trust_view_model_with_fingerprint",
 ]

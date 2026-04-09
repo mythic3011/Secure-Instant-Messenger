@@ -44,6 +44,10 @@ from client.application.chat_orchestrator import (
 from client.application.chat_orchestrator import (
     trust_view_model_with_fingerprint as project_trust_with_fingerprint,
 )
+from client.application.conversation_orchestrator import (
+    ConversationSelection,
+    open_conversation_transition,
+)
 from client.application.friends_orchestrator import (
     handle_friend_request_action,
     handle_friend_request_push,
@@ -120,7 +124,6 @@ from client.use_cases import (
     ensure_session as ensure_send_session,
 )
 from client.use_cases.open_conversation import (
-    OpenConversationContext,
     execute_open_conversation,
 )
 from shared.protocol import (
@@ -687,27 +690,31 @@ class IMApp(App):
     async def on_conversation_list_screen_conversation_selected(
         self, msg: ConversationListScreen.ConversationSelected
     ) -> None:
-        self._peer_usernames[msg.peer_id] = msg.peer_username
-        result = await execute_open_conversation(
-            OpenConversationContext(
-                client=self._runtime.client,
-                reset_unread_fn=reset_unread,
+        transition = await open_conversation_transition(
+            runtime=self._runtime,
+            user_id=self._user_id,
+            peer_usernames=self._peer_usernames,
+            selection=ConversationSelection(
+                conversation_id=msg.conv_id,
+                peer_id=msg.peer_id,
+                peer_username=msg.peer_username,
             ),
-            conversation_id=msg.conv_id,
+            reset_unread_fn=reset_unread,
+            execute_open_conversation_fn=execute_open_conversation,
         )
-        if not isinstance(result, Success):
+        if not isinstance(transition.result, Success):
             log.warning(
                 "open_conversation_mark_read_failed",
-                conversation_id=msg.conv_id,
-                error=result.message,
+                conversation_id=transition.route.conversation_id,
+                error=transition.result.message,
             )
         from client.ui.screens.chat import ChatScreen
 
         screen = ChatScreen(
-            conversation_id=msg.conv_id,
-            peer_id=msg.peer_id,
-            peer_username=msg.peer_username,
-            my_user_id=self._user_id or self._runtime.username,
+            conversation_id=transition.route.conversation_id,
+            peer_id=transition.route.peer_id,
+            peer_username=transition.route.peer_username,
+            my_user_id=transition.route.my_user_id,
         )
         await self.push_screen(screen)
 

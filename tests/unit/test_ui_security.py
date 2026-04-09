@@ -2021,6 +2021,78 @@ async def test_show_conversations_syncs_server_rows_and_rehydrates_peer_map(
 
 
 @pytest.mark.asyncio
+async def test_open_chat_pushes_chat_screen_with_selected_route(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = IMApp("https://example.test", "alice")
+    app._user_id = "alice-id"
+    pushed_screens: list[object] = []
+
+    async def _execute_open_conversation(*_args, **_kwargs) -> app_module.Success:
+        return app_module.Success()
+
+    async def _push_screen(screen: object) -> None:
+        pushed_screens.append(screen)
+
+    monkeypatch.setattr(app_module, "execute_open_conversation", _execute_open_conversation)
+    monkeypatch.setattr(app, "push_screen", _push_screen)
+
+    await app.on_conversation_list_screen_conversation_selected(
+        ConversationListScreen.ConversationSelected(
+            conv_id="conv-1",
+            peer_id="bob-id",
+            peer_username="bob",
+        )
+    )
+
+    assert app._peer_usernames == {"bob-id": "bob"}
+    assert len(pushed_screens) == 1
+    screen = pushed_screens[0]
+    assert isinstance(screen, ChatScreen)
+    assert screen.conversation_id == "conv-1"
+    assert screen.peer_id == "bob-id"
+    assert screen.peer_username == "bob"
+    assert screen.my_user_id == "alice-id"
+
+
+@pytest.mark.asyncio
+async def test_open_chat_logs_mark_read_failure_but_still_pushes_chat(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = IMApp("https://example.test", "alice")
+    warnings: list[tuple[tuple, dict]] = []
+    pushed_screens: list[object] = []
+
+    async def _execute_open_conversation(*_args, **_kwargs) -> app_module.ServerFailure:
+        return app_module.ServerFailure(message="mark read failed")
+
+    async def _push_screen(screen: object) -> None:
+        pushed_screens.append(screen)
+
+    monkeypatch.setattr(app_module, "execute_open_conversation", _execute_open_conversation)
+    monkeypatch.setattr(app, "push_screen", _push_screen)
+    monkeypatch.setattr(
+        app_module.log,
+        "warning",
+        lambda *args, **kwargs: warnings.append((args, kwargs)),
+    )
+
+    await app.on_conversation_list_screen_conversation_selected(
+        ConversationListScreen.ConversationSelected(
+            conv_id="conv-1",
+            peer_id="bob-id",
+            peer_username="bob",
+        )
+    )
+
+    assert len(pushed_screens) == 1
+    assert warnings
+    assert warnings[0][0][0] == "open_conversation_mark_read_failed"
+    assert warnings[0][1]["conversation_id"] == "conv-1"
+    assert warnings[0][1]["error"] == "mark read failed"
+
+
+@pytest.mark.asyncio
 async def test_friend_request_accept_push_refreshes_existing_conversation_lists(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
