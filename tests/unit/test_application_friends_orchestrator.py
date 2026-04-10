@@ -6,9 +6,15 @@ import pytest
 from pydantic import ValidationError
 
 from client.application.friends_orchestrator import (
+    FriendRequestActionProjection,
+    FriendRequestSendProjection,
+    PendingRequestsProjection,
     handle_friend_request_action,
     handle_friend_request_push,
     load_pending_requests_state,
+    process_friend_request_action,
+    process_pending_requests,
+    process_send_friend_request,
     send_friend_request_state,
 )
 from client.use_cases.friends import (
@@ -64,6 +70,24 @@ async def test_load_pending_requests_state_returns_use_case_result() -> None:
 
 
 @pytest.mark.asyncio
+async def test_process_pending_requests_returns_requests_projection() -> None:
+    expected = PendingRequestsLoaded(requests=[{"id": "r1", "sender_name": "bob"}])
+
+    async def _execute_load_pending_requests(*_args: Any, **_kwargs: Any) -> PendingRequestsLoaded:
+        return expected
+
+    projection = await process_pending_requests(
+        context=_context(),
+        execute_load_pending_requests_fn=_execute_load_pending_requests,
+    )
+
+    assert projection == PendingRequestsProjection(
+        requests=[{"id": "r1", "sender_name": "bob"}],
+        error_message=None,
+    )
+
+
+@pytest.mark.asyncio
 async def test_send_friend_request_state_returns_use_case_result() -> None:
     expected = FriendRequestSent(status_message="Request sent to bob.")
 
@@ -77,6 +101,23 @@ async def test_send_friend_request_state_returns_use_case_result() -> None:
     )
 
     assert result == expected
+
+
+@pytest.mark.asyncio
+async def test_process_send_friend_request_returns_status_projection() -> None:
+    async def _execute_send_friend_request(*_args: Any, **_kwargs: Any) -> FriendRequestSent:
+        return FriendRequestSent(status_message="Request sent to bob.")
+
+    projection = await process_send_friend_request(
+        context=_context(),
+        username="bob",
+        execute_send_friend_request_fn=_execute_send_friend_request,
+    )
+
+    assert projection == FriendRequestSendProjection(
+        status_message="Request sent to bob.",
+        error_message=None,
+    )
 
 
 @pytest.mark.asyncio
@@ -96,6 +137,29 @@ async def test_handle_friend_request_action_does_not_refresh_on_failure() -> Non
 
     assert result == NetworkFailure(message="offline")
     assert refreshed == []
+
+
+@pytest.mark.asyncio
+async def test_process_friend_request_action_returns_error_projection_on_failure() -> None:
+    async def _execute_handle_friend_request(*_args: Any, **_kwargs: Any) -> NetworkFailure:
+        return NetworkFailure(message="offline")
+
+    projection = await process_friend_request_action(
+        context=_context(),
+        request_id="req-1",
+        action="accept",
+        refresh_open_conversation_lists_fn=lambda: _record_refresh([]),
+        execute_handle_friend_request_fn=_execute_handle_friend_request,
+    )
+
+    assert projection == FriendRequestActionProjection(
+        requests=None,
+        status_message=None,
+        error_message="offline",
+        warning_event="friend_request_accept_failed",
+        warning_message="offline",
+        warning_request_id="req-1",
+    )
 
 
 @pytest.mark.asyncio
@@ -194,6 +258,26 @@ async def test_send_friend_request_state_preserves_failure_result() -> None:
     )
 
     assert result == expected
+
+
+@pytest.mark.asyncio
+async def test_process_send_friend_request_preserves_failure_projection() -> None:
+    async def _execute_send_friend_request(*_args: Any, **_kwargs: Any) -> ServerFailure:
+        return ServerFailure(message="Friend requests are unavailable.")
+
+    projection = await process_send_friend_request(
+        context=_context(),
+        username="bob",
+        execute_send_friend_request_fn=_execute_send_friend_request,
+    )
+
+    assert projection == FriendRequestSendProjection(
+        status_message=None,
+        error_message="Friend requests are unavailable.",
+        warning_event="friend_request_send_failed",
+        warning_message="Friend requests are unavailable.",
+        warning_username="bob",
+    )
 
 
 async def _record_refresh(target: list[str]) -> None:

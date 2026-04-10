@@ -41,7 +41,8 @@ from client.ui.screens.conversations import ConversationItem, ConversationListSc
 from client.ui.screens.friends import FriendsScreen
 from client.ui.screens.login import LoginScreen
 from client.ui.screens.settings import SettingsScreen
-from client.use_cases.friends import FriendRequestHandled
+from client.use_cases.friends import FriendRequestHandled, PendingRequestsLoaded
+from client.use_cases.results import ServerFailure
 from shared.protocol import FetchMessagesResponse, FriendRequestStatus, MessageEnvelope
 from tests.secrets import TEST_ACCOUNT_PASSWORD
 
@@ -1426,9 +1427,9 @@ async def test_friends_pending_load_ignores_screen_change_after_await(
     friends_screen = _FakeFriendsScreen()
     app._screen_stack.append(friends_screen)  # type: ignore[attr-defined]
 
-    async def _load_pending(_context) -> app_module.PendingRequestsLoaded:
+    async def _load_pending(_context) -> PendingRequestsLoaded:
         app._screen_stack.append(_FakeLoginScreen())  # type: ignore[attr-defined]
-        return app_module.PendingRequestsLoaded(requests=[{"id": "r1", "sender_name": "bob"}])
+        return PendingRequestsLoaded(requests=[{"id": "r1", "sender_name": "bob"}])
 
     monkeypatch.setattr(app_module, "execute_load_pending_requests", _load_pending)
     app._runtime.client = _as_any(SimpleNamespace())
@@ -1453,8 +1454,8 @@ async def test_friends_pending_load_propagates_unexpected_screen_contract_failur
     screen = _BrokenFriendsScreen()
     app._screen_stack.append(screen)  # type: ignore[attr-defined]
 
-    async def _load_pending(_context) -> app_module.PendingRequestsLoaded:
-        return app_module.PendingRequestsLoaded(requests=[{"id": "r1", "sender_name": "bob"}])
+    async def _load_pending(_context) -> PendingRequestsLoaded:
+        return PendingRequestsLoaded(requests=[{"id": "r1", "sender_name": "bob"}])
 
     monkeypatch.setattr(app_module, "execute_load_pending_requests", _load_pending)
     app._runtime.client = _as_any(SimpleNamespace())
@@ -2373,8 +2374,8 @@ async def test_open_chat_logs_mark_read_failure_but_still_pushes_chat(
     warnings: list[tuple[tuple, dict]] = []
     pushed_screens: list[object] = []
 
-    async def _execute_open_conversation(*_args, **_kwargs) -> app_module.ServerFailure:
-        return app_module.ServerFailure(message="mark read failed")
+    async def _execute_open_conversation(*_args, **_kwargs) -> ServerFailure:
+        return ServerFailure(message="mark read failed")
 
     async def _push_screen(screen: object) -> None:
         pushed_screens.append(screen)

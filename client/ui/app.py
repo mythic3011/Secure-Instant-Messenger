@@ -52,10 +52,10 @@ from client.application.conversation_orchestrator import (
     sync_conversations_from_server as sync_conversation_list_state,
 )
 from client.application.friends_orchestrator import (
-    handle_friend_request_action,
     handle_friend_request_push,
-    load_pending_requests_state,
-    send_friend_request_state,
+    process_friend_request_action,
+    process_pending_requests,
+    process_send_friend_request,
 )
 from client.application.register_orchestrator import RegistrationFailed, register_account
 from client.application.websocket_orchestrator import (
@@ -109,15 +109,9 @@ from client.ui.contracts import (
 from client.ui.screens.conversations import ConversationListScreen
 from client.ui.screens.login import LoginScreen
 from client.use_cases import (
-    FriendRequestHandled,
-    FriendRequestSent,
     FriendsContext,
     LoginContext,
     LoginFailed,
-    NetworkFailure,
-    PendingRequestsLoaded,
-    SendFriendRequestResult,
-    ServerFailure,
     Success,
     execute_handle_friend_request,
     execute_load_pending_requests,
@@ -510,40 +504,6 @@ class IMApp(App):
             load_sessions_fn=load_sessions,
         )
 
-    @staticmethod
-    def _apply_pending_requests_result(
-        *,
-        friends: Any,
-        result: PendingRequestsLoaded | NetworkFailure | ServerFailure,
-    ) -> None:
-        if isinstance(result, PendingRequestsLoaded):
-            friends.populate_pending(result.requests)
-            return
-        friends.show_error(result.message)
-
-    @staticmethod
-    def _apply_friend_request_result(
-        *,
-        friends: Any,
-        result: FriendRequestHandled | NetworkFailure | ServerFailure,
-    ) -> None:
-        if isinstance(result, FriendRequestHandled):
-            friends.populate_pending(result.requests)
-            friends.show_status(result.status_message)
-            return
-        friends.show_error(result.message)
-
-    @staticmethod
-    def _apply_send_friend_request_result(
-        *,
-        friends: Any,
-        result: SendFriendRequestResult,
-    ) -> None:
-        if isinstance(result, FriendRequestSent):
-            friends.show_status(result.status_message)
-            return
-        friends.show_error(result.message)
-
     async def _refresh_open_conversation_lists(self) -> None:
         await self._sync_conversations_from_server()
         conversations = await get_conversations()
@@ -740,16 +700,19 @@ class IMApp(App):
         friends = self._current_friends_screen()
         if friends is None:
             return
-        result = await load_pending_requests_state(
+        projection = await process_pending_requests(
             context=self._friends_context(),
             execute_load_pending_requests_fn=execute_load_pending_requests,
         )
         friends = self._current_friends_screen()
         if friends is None:
             return
-        self._apply_pending_requests_result(friends=friends, result=result)
-        if not isinstance(result, PendingRequestsLoaded):
-            log.warning("friends_pending_load_failed", err=result.message)
+        if projection.requests is not None:
+            friends.populate_pending(projection.requests)
+        elif projection.error_message is not None:
+            friends.show_error(projection.error_message)
+        if projection.warning_event is not None and projection.warning_message is not None:
+            log.warning(projection.warning_event, err=projection.warning_message)
 
     async def on_friends_screen_send_request(self, msg: Any) -> None:
         if self._runtime.client is None:
@@ -758,15 +721,21 @@ class IMApp(App):
         if friends is None:
             log.warning("friends_screen_lookup_failed", err="FriendsScreen not active")
             return
-        result = await send_friend_request_state(
+        projection = await process_send_friend_request(
             context=self._friends_context(),
             username=msg.username,
             execute_send_friend_request_fn=execute_send_friend_request,
         )
-        self._apply_send_friend_request_result(friends=friends, result=result)
-        if isinstance(result, FriendRequestSent):
-            return
-        log.warning("friend_request_send_failed", username=msg.username, err=result.message)
+        if projection.status_message is not None:
+            friends.show_status(projection.status_message)
+        elif projection.error_message is not None:
+            friends.show_error(projection.error_message)
+        if projection.warning_event is not None and projection.warning_message is not None:
+            log.warning(
+                projection.warning_event,
+                username=projection.warning_username,
+                err=projection.warning_message,
+            )
 
     async def on_friends_screen_accept_request(self, msg: Any) -> None:
         if self._runtime.client is None:
@@ -775,19 +744,23 @@ class IMApp(App):
         if friends is None:
             log.warning("friends_screen_lookup_failed", err="FriendsScreen not active")
             return
-        result = await handle_friend_request_action(
+        projection = await process_friend_request_action(
             context=self._friends_context(),
             request_id=msg.request_id,
             action="accept",
             refresh_open_conversation_lists_fn=self._refresh_open_conversation_lists,
             execute_handle_friend_request_fn=execute_handle_friend_request,
         )
-        self._apply_friend_request_result(friends=friends, result=result)
-        if not isinstance(result, FriendRequestHandled):
+        if projection.requests is not None and projection.status_message is not None:
+            friends.populate_pending(projection.requests)
+            friends.show_status(projection.status_message)
+        elif projection.error_message is not None:
+            friends.show_error(projection.error_message)
+        if projection.warning_event is not None and projection.warning_message is not None:
             log.warning(
-                "friend_request_accept_failed",
-                request_id=msg.request_id,
-                err=result.message,
+                projection.warning_event,
+                request_id=projection.warning_request_id,
+                err=projection.warning_message,
             )
 
     async def on_friends_screen_decline_request(self, msg: Any) -> None:
@@ -797,19 +770,23 @@ class IMApp(App):
         if friends is None:
             log.warning("friends_screen_lookup_failed", err="FriendsScreen not active")
             return
-        result = await handle_friend_request_action(
+        projection = await process_friend_request_action(
             context=self._friends_context(),
             request_id=msg.request_id,
             action="decline",
             refresh_open_conversation_lists_fn=self._refresh_open_conversation_lists,
             execute_handle_friend_request_fn=execute_handle_friend_request,
         )
-        self._apply_friend_request_result(friends=friends, result=result)
-        if not isinstance(result, FriendRequestHandled):
+        if projection.requests is not None and projection.status_message is not None:
+            friends.populate_pending(projection.requests)
+            friends.show_status(projection.status_message)
+        elif projection.error_message is not None:
+            friends.show_error(projection.error_message)
+        if projection.warning_event is not None and projection.warning_message is not None:
             log.warning(
-                "friend_request_decline_failed",
-                request_id=msg.request_id,
-                err=result.message,
+                projection.warning_event,
+                request_id=projection.warning_request_id,
+                err=projection.warning_message,
             )
 
     async def on_chat_screen_request_history(self, msg: Any) -> None:
