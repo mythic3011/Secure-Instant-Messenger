@@ -59,6 +59,13 @@ class IncomingMessageRejected:
     kind: str
 
 
+@dataclass(frozen=True)
+class IncomingMessagePipelineResult:
+    envelope: MessageEnvelope
+    plaintext: str
+    projection: IncomingMessageApplied | IncomingMessageStoreFailure
+
+
 def prepare_incoming_payload(
     *,
     payload: dict[str, Any],
@@ -370,3 +377,77 @@ def decrypt_incoming_message(
             err=str(exc),
         )
         return IncomingMessageRejected(kind="malformed")
+
+
+async def process_incoming_message(
+    *,
+    payload: dict[str, Any],
+    runtime: ClientRuntime,
+    user_id: str | None,
+    peer_usernames: dict[str, str],
+    active_conversation_id: str | None,
+    should_refresh_inactive_conversation: bool,
+    trust_state_to_view_model_fn: Callable[[str], Any | None],
+    persist_sessions: Callable[[], None],
+    save_message_fn: Callable[..., Awaitable[None]],
+    upsert_conversation_fn: Callable[..., Awaitable[None]],
+    increment_unread_fn: Callable[[str], Awaitable[None]],
+    get_conversations_fn: Callable[[], Awaitable[list[dict[str, Any]]]],
+    log_warning: Callable[..., None],
+    log_invalid_peer_bundle_fn: Callable[..., None],
+    model_validate_fn: Callable[[dict[str, Any]], MessageEnvelope],
+    decrypt_envelope_fn: Callable[..., str],
+) -> IncomingMessagePipelineResult | None:
+    envelope = prepare_incoming_payload(
+        payload=payload,
+        runtime=runtime,
+        model_validate_fn=model_validate_fn,
+        log_warning=log_warning,
+    )
+    if envelope is None:
+        return None
+
+    session_preparation = await prepare_incoming_session(
+        runtime=runtime,
+        user_id=user_id,
+        envelope=envelope,
+        peer_usernames=peer_usernames,
+        persist_sessions=persist_sessions,
+        log_warning=log_warning,
+        log_invalid_peer_bundle_fn=log_invalid_peer_bundle_fn,
+    )
+    if session_preparation is None:
+        return None
+
+    plaintext = decrypt_incoming_message(
+        envelope=envelope,
+        recv_chain=session_preparation.state.recv_chain,
+        replay_protector=session_preparation.state.replay_protector,
+        decrypt_envelope_fn=decrypt_envelope_fn,
+        log_warning=log_warning,
+    )
+    if isinstance(plaintext, IncomingMessageRejected):
+        return None
+
+    projection = await project_incoming_plaintext(
+        runtime=runtime,
+        user_id=user_id,
+        envelope=envelope,
+        plaintext=plaintext,
+        peer_usernames=peer_usernames,
+        active_conversation_id=active_conversation_id,
+        should_refresh_inactive_conversation=should_refresh_inactive_conversation,
+        key_changed=session_preparation.key_changed,
+        trust_state_to_view_model_fn=trust_state_to_view_model_fn,
+        persist_sessions=persist_sessions,
+        save_message_fn=save_message_fn,
+        upsert_conversation_fn=upsert_conversation_fn,
+        increment_unread_fn=increment_unread_fn,
+        get_conversations_fn=get_conversations_fn,
+        log_warning=log_warning,
+    )
+    return IncomingMessagePipelineResult(
+        envelope=envelope,
+        plaintext=plaintext,
+        projection=projection,
+    )

@@ -58,13 +58,9 @@ from client.application.friends_orchestrator import (
 )
 from client.application.register_orchestrator import RegistrationFailed, register_account
 from client.application.websocket_orchestrator import (
-    IncomingMessageRejected,
     IncomingMessageStoreFailure,
     apply_delivery_ack,
-    decrypt_incoming_message,
-    prepare_incoming_payload,
-    prepare_incoming_session,
-    project_incoming_plaintext,
+    process_incoming_message,
     send_delivery_ack,
 )
 from client.crypto.session import (
@@ -912,55 +908,21 @@ class IMApp(App):
         )
 
     async def _handle_incoming_message(self, payload: dict) -> None:
-        envelope = prepare_incoming_payload(
-            payload=payload,
-            runtime=self._runtime,
-            model_validate_fn=MessageEnvelope.model_validate,
-            log_warning=lambda **kwargs: log.warning(kwargs.pop("event"), **kwargs),
-        )
-        if envelope is None:
-            return
-
-        conv_id = envelope.conversation_id
-        peer_id = envelope.sender_id
-        session_preparation = await prepare_incoming_session(
-            runtime=self._runtime,
-            user_id=self._user_id,
-            envelope=envelope,
-            peer_usernames=self._peer_usernames,
-            persist_sessions=self._persist_sessions,
-            log_warning=lambda **kwargs: log.warning(kwargs.pop("event"), **kwargs),
-            log_invalid_peer_bundle_fn=self._log_invalid_peer_bundle,
-        )
-        if session_preparation is None:
-            return
-        state = session_preparation.state
-
-        plaintext = decrypt_incoming_message(
-            envelope=envelope,
-            recv_chain=state.recv_chain,
-            replay_protector=state.replay_protector,
-            decrypt_envelope_fn=decrypt_envelope,
-            log_warning=lambda **kwargs: log.warning(kwargs.pop("event"), **kwargs),
-        )
-        if isinstance(plaintext, IncomingMessageRejected):
-            return
-
         from client.ui.screens.chat import ChatScreen
 
-        active_chat = self.screen if isinstance(self.screen, ChatScreen) else None
-        has_conversation_list_screen = any(
-            isinstance(screen, ConversationListScreen) for screen in self.screen_stack
-        )
-        projection = await project_incoming_plaintext(
+        result = await process_incoming_message(
+            payload=payload,
             runtime=self._runtime,
             user_id=self._user_id,
-            envelope=envelope,
-            plaintext=plaintext,
             peer_usernames=self._peer_usernames,
-            active_conversation_id=(active_chat.conversation_id if active_chat else None),
-            should_refresh_inactive_conversation=has_conversation_list_screen,
-            key_changed=session_preparation.key_changed,
+            active_conversation_id=(
+                self.screen.conversation_id
+                if self.screen_stack and isinstance(self.screen, ChatScreen)
+                else None
+            ),
+            should_refresh_inactive_conversation=any(
+                isinstance(screen, ConversationListScreen) for screen in self.screen_stack
+            ),
             trust_state_to_view_model_fn=self.trust_state_to_view_model,
             persist_sessions=self._persist_sessions,
             save_message_fn=save_message,
@@ -968,7 +930,19 @@ class IMApp(App):
             increment_unread_fn=increment_unread,
             get_conversations_fn=get_conversations,
             log_warning=lambda **kwargs: log.warning(kwargs.pop("event"), **kwargs),
+            log_invalid_peer_bundle_fn=self._log_invalid_peer_bundle,
+            model_validate_fn=MessageEnvelope.model_validate,
+            decrypt_envelope_fn=decrypt_envelope,
         )
+        if result is None:
+            return
+
+        active_chat = self.screen if isinstance(self.screen, ChatScreen) else None
+        envelope = result.envelope
+        conv_id = envelope.conversation_id
+        peer_id = envelope.sender_id
+        plaintext = result.plaintext
+        projection = result.projection
 
         if isinstance(projection, IncomingMessageStoreFailure):
             if projection.show_local_history_unavailable and active_chat is not None:

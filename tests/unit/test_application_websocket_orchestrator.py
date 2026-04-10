@@ -12,6 +12,7 @@ from client.application.runtime import ClientRuntime
 from client.application.websocket_orchestrator import (
     ConversationRefreshProjection,
     IncomingMessageApplied,
+    IncomingMessagePipelineResult,
     IncomingMessageRejected,
     IncomingMessageStoreFailure,
     IncomingSessionPrepared,
@@ -19,6 +20,7 @@ from client.application.websocket_orchestrator import (
     decrypt_incoming_message,
     prepare_incoming_payload,
     prepare_incoming_session,
+    process_incoming_message,
     project_incoming_plaintext,
     send_delivery_ack,
 )
@@ -518,6 +520,60 @@ def test_prepare_incoming_payload_returns_none_when_runtime_client_missing() -> 
 
     assert result is None
     assert warnings == []
+
+
+@pytest.mark.asyncio
+async def test_process_incoming_message_returns_pipeline_result() -> None:
+    session = SimpleNamespace(
+        recv_chain="recv-chain",
+        replay_protector=object(),
+        identity_key_cache=cast(Any, SimpleNamespace()),
+    )
+    runtime = ClientRuntime(
+        client=cast(Any, object()),
+        sessions={"conv-1": cast(Any, session)},
+    )
+    envelope = _envelope()
+
+    async def _save_message(**_kwargs: object) -> None:
+        return None
+
+    async def _upsert_conversation(**_kwargs: object) -> None:
+        return None
+
+    async def _increment_unread(_conversation_id: str) -> None:
+        return None
+
+    async def _get_conversations() -> list[dict[str, Any]]:
+        return []
+
+    result = await process_incoming_message(
+        payload={"id": "msg-1"},
+        runtime=runtime,
+        user_id="alice-id",
+        peer_usernames={"bob-id": "bob"},
+        active_conversation_id="conv-1",
+        should_refresh_inactive_conversation=False,
+        trust_state_to_view_model_fn=lambda _conv_id: None,
+        persist_sessions=lambda: None,
+        save_message_fn=_save_message,
+        upsert_conversation_fn=_upsert_conversation,
+        increment_unread_fn=_increment_unread,
+        get_conversations_fn=_get_conversations,
+        log_warning=lambda **_kwargs: None,
+        log_invalid_peer_bundle_fn=lambda **_kwargs: None,
+        model_validate_fn=lambda _payload: envelope,
+        decrypt_envelope_fn=lambda **_kwargs: "hello",
+    )
+
+    assert result == IncomingMessagePipelineResult(
+        envelope=envelope,
+        plaintext="hello",
+        projection=IncomingMessageApplied(
+            delivered_to_active_chat=True,
+            key_changed=False,
+        ),
+    )
 
 
 async def _noop_save_message(**_kwargs: object) -> None:

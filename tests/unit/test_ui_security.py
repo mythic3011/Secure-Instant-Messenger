@@ -14,6 +14,7 @@ from client.application.auth_orchestrator import AuthenticatedSession
 from client.application.websocket_orchestrator import (
     ConversationRefreshProjection,
     IncomingMessageApplied,
+    IncomingMessagePipelineResult,
 )
 from client.crypto.session import (
     DHKeypair,
@@ -1233,14 +1234,17 @@ async def test_incoming_projection_updates_active_chat(monkeypatch: pytest.Monke
     )
 
     monkeypatch.setattr(app_module.MessageEnvelope, "model_validate", lambda _payload: envelope)
-    monkeypatch.setattr(app_module, "decrypt_envelope", lambda **_kwargs: "hello")
     monkeypatch.setattr(
         app_module,
-        "project_incoming_plaintext",
+        "process_incoming_message",
         lambda **_kwargs: _async_value(
-            IncomingMessageApplied(
-                delivered_to_active_chat=True,
-                key_changed=True,
+            IncomingMessagePipelineResult(
+                envelope=envelope,
+                plaintext="hello",
+                projection=IncomingMessageApplied(
+                    delivered_to_active_chat=True,
+                    key_changed=True,
+                ),
             )
         ),
     )
@@ -1296,21 +1300,24 @@ async def test_incoming_projection_refreshes_conversation_list(
     )
 
     monkeypatch.setattr(app_module.MessageEnvelope, "model_validate", lambda _payload: envelope)
-    monkeypatch.setattr(app_module, "decrypt_envelope", lambda **_kwargs: "hello")
     monkeypatch.setattr(
         app_module,
-        "project_incoming_plaintext",
+        "process_incoming_message",
         lambda **_kwargs: _async_value(
-            IncomingMessageApplied(
-                delivered_to_active_chat=False,
-                key_changed=False,
-                refresh=ConversationRefreshProjection(
-                    conversation_id="conv-1",
-                    unread_count=3,
-                    requires_action=True,
-                    primary_banner=banner,
+            IncomingMessagePipelineResult(
+                envelope=envelope,
+                plaintext="hello",
+                projection=IncomingMessageApplied(
+                    delivered_to_active_chat=False,
+                    key_changed=False,
+                    refresh=ConversationRefreshProjection(
+                        conversation_id="conv-1",
+                        unread_count=3,
+                        requires_action=True,
+                        primary_banner=banner,
+                    ),
                 ),
-            )
+            ),
         ),
     )
     monkeypatch.setattr(
