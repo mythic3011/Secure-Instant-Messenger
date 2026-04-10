@@ -28,6 +28,7 @@ from client.application.chat_orchestrator import (
 from client.application.chat_orchestrator import (
     build_send_message_context,
     process_fetched_history_envelope,
+    process_outgoing_message,
     sync_chat_history_from_server,
 )
 from client.application.chat_orchestrator import (
@@ -706,36 +707,25 @@ class IMApp(App):
 
         conv_id = chat.conversation_id
         peer_id = chat.peer_id
-
-        try:
-            result = await self.send_message_state(
-                conversation_id=conv_id,
-                peer_id=peer_id,
-                plaintext=msg.text,
-            )
-        except IMClientError as e:
-            chat.apply_send_result(
-                SendResult(
-                    ok=False,
-                    state=self.build_screen_state(
-                        "error",
-                        self.map_exception_to_banner(e),
-                    ),
-                )
-            )
+        projection = await process_outgoing_message(
+            conversation_id=conv_id,
+            peer_id=peer_id,
+            plaintext=msg.text,
+            current_user_id=self._user_id or self._runtime.username,
+            ttl_seconds=self._ttl_settings.get(conv_id),
+            send_message_state_fn=self.send_message_state,
+            build_screen_state=self.build_screen_state,
+            map_exception_to_banner_fn=self.map_exception_to_banner,
+        )
+        chat.apply_send_result(projection.result)
+        if not projection.append_to_chat or projection.sent_at is None:
             return
-        chat.apply_send_result(result)
-        if not result.ok:
-            return
-        if result.sent_at is None:
-            return
-        ttl = self._ttl_settings.get(conv_id)
         chat.add_message(
-            self._user_id or self._runtime.username,
-            msg.text,
-            result.sent_at,
+            projection.author_id,
+            projection.plaintext,
+            projection.sent_at,
             "sent",
-            ttl,
+            projection.ttl_seconds,
             is_mine=True,
         )
 

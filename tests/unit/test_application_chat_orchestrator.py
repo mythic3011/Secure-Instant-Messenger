@@ -6,12 +6,14 @@ from typing import Any, cast
 
 import pytest
 
+from client.api.client import IMClientError
 from client.application.chat_orchestrator import (
     build_conversation_summaries,
     build_send_message_context,
     load_chat_history_state,
     map_send_message_result,
     process_fetched_history_envelope,
+    process_outgoing_message,
     send_message_state,
     sync_chat_history_from_server,
     trust_state_to_view_model,
@@ -24,7 +26,7 @@ from client.crypto.session import (
     LocalStorageSecurityError,
     make_key_signature,
 )
-from client.ui.contracts import ChatHistoryResult, UIBanner, UIScreenState
+from client.ui.contracts import ChatHistoryResult, SendResult, UIBanner, UIScreenState
 from client.use_cases.results import LocalSecurityFailure, NetworkFailure
 from client.use_cases.send_message import SendMessageBlocked, SendMessageSucceeded
 from shared.protocol import FetchMessagesResponse, MessageEnvelope
@@ -167,6 +169,58 @@ async def test_send_message_state_maps_success_and_logs_blocked_only() -> None:
     assert result.sent_at == 456
     assert result.state.kind == "ok"
     assert warnings == []
+
+
+@pytest.mark.asyncio
+async def test_process_outgoing_message_returns_append_projection_on_success() -> None:
+    async def _send_message_state(**_kwargs: Any) -> SendResult:
+        return SendResult(ok=True, sent_at=789, state=_build_screen_state("ok"))
+
+    projection = await process_outgoing_message(
+        conversation_id="conv-1",
+        peer_id="bob-id",
+        plaintext="hello",
+        current_user_id="alice-id",
+        ttl_seconds=30,
+        send_message_state_fn=_send_message_state,
+        build_screen_state=_build_screen_state,
+        map_exception_to_banner_fn=lambda _exc: _server_error_banner("unused"),
+    )
+
+    assert projection.append_to_chat is True
+    assert projection.author_id == "alice-id"
+    assert projection.plaintext == "hello"
+    assert projection.sent_at == 789
+    assert projection.ttl_seconds == 30
+    assert projection.result.ok is True
+
+
+@pytest.mark.asyncio
+async def test_process_outgoing_message_maps_imclient_error_to_send_result() -> None:
+    async def _raise_imclient_error(**_kwargs: Any) -> SendResult:
+        raise IMClientError(409, '{"detail":"Peer key unavailable"}')
+
+    projection = await process_outgoing_message(
+        conversation_id="conv-1",
+        peer_id="bob-id",
+        plaintext="hello",
+        current_user_id="alice-id",
+        ttl_seconds=None,
+        send_message_state_fn=_raise_imclient_error,
+        build_screen_state=_build_screen_state,
+        map_exception_to_banner_fn=lambda exc: UIBanner(
+            code="server_error",
+            severity="error",
+            title="server",
+            message=str(exc),
+        ),
+    )
+
+    assert projection.append_to_chat is False
+    assert projection.result.ok is False
+    assert projection.result.state.kind == "error"
+    assert projection.result.state.primary_banner is not None
+    assert projection.result.state.primary_banner.code == "server_error"
 
 
 def test_map_send_message_result_returns_network_banner() -> None:

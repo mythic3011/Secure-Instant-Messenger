@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import binascii
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -41,6 +42,16 @@ from client.use_cases.send_message import (
     upsert_conversation,
 )
 from shared.protocol import MessageEnvelope
+
+
+@dataclass(frozen=True)
+class OutgoingMessageProjection:
+    result: SendResult
+    append_to_chat: bool
+    author_id: str
+    plaintext: str
+    sent_at: int | None
+    ttl_seconds: int | None
 
 
 def build_send_message_context(
@@ -482,4 +493,40 @@ async def send_message_state(
         local_security_banner=local_security_banner,
         server_error_banner=server_error_banner,
         network_unavailable_banner=network_unavailable_banner,
+    )
+
+
+async def process_outgoing_message(
+    *,
+    conversation_id: str,
+    peer_id: str,
+    plaintext: str,
+    current_user_id: str,
+    ttl_seconds: int | None,
+    send_message_state_fn: Callable[..., Awaitable[SendResult]],
+    build_screen_state: Callable[..., UIScreenState],
+    map_exception_to_banner_fn: Callable[[Exception], UIBanner],
+) -> OutgoingMessageProjection:
+    try:
+        result = await send_message_state_fn(
+            conversation_id=conversation_id,
+            peer_id=peer_id,
+            plaintext=plaintext,
+        )
+    except IMClientError as exc:
+        result = SendResult(
+            ok=False,
+            state=build_screen_state(
+                "error",
+                map_exception_to_banner_fn(exc),
+            ),
+        )
+
+    return OutgoingMessageProjection(
+        result=result,
+        append_to_chat=(result.ok and result.sent_at is not None),
+        author_id=current_user_id,
+        plaintext=plaintext,
+        sent_at=result.sent_at,
+        ttl_seconds=ttl_seconds,
     )

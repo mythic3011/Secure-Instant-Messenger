@@ -11,6 +11,7 @@ from textual.css.query import NoMatches
 
 from client.api.client import IMClientConnectionError, IMClientError
 from client.application.auth_orchestrator import AuthenticatedSession
+from client.application.chat_orchestrator import OutgoingMessageProjection
 from client.application.websocket_orchestrator import (
     ConversationRefreshProjection,
     IncomingMessageApplied,
@@ -1343,6 +1344,40 @@ async def test_incoming_projection_refreshes_conversation_list(
             {"requires_action": True, "primary_banner": banner},
         )
     ]
+
+
+@pytest.mark.asyncio
+async def test_chat_send_handler_applies_projection_and_appends_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = IMApp("https://example.test", "alice")
+    app._user_id = "alice-id"
+    chat = ChatScreen("conv-1", "bob-id", "bob", "alice-id")
+    app._screen_stack.append(chat)  # type: ignore[attr-defined]
+    send_results: list[SendResult] = []
+    added: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+    monkeypatch.setattr(
+        app_module,
+        "process_outgoing_message",
+        lambda **_kwargs: _async_value(
+            OutgoingMessageProjection(
+                result=SendResult(ok=True, sent_at=123, state=UIScreenState(kind="ok")),
+                append_to_chat=True,
+                author_id="alice-id",
+                plaintext="hello",
+                sent_at=123,
+                ttl_seconds=30,
+            )
+        ),
+    )
+    monkeypatch.setattr(chat, "apply_send_result", lambda result: send_results.append(result))
+    monkeypatch.setattr(chat, "add_message", lambda *args, **kwargs: added.append((args, kwargs)))
+
+    await app.on_chat_screen_send_message(SimpleNamespace(text="hello"))
+
+    assert send_results == [SendResult(ok=True, sent_at=123, state=UIScreenState(kind="ok"))]
+    assert added == [(("alice-id", "hello", 123, "sent", 30), {"is_mine": True})]
 
 
 @pytest.mark.asyncio
