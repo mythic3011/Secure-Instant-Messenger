@@ -20,45 +20,49 @@ from textual.css.query import NoMatches
 from textual.widgets import Static
 
 from client.api.client import IMClient, IMClientError
-from client.application import (
-    ClientRuntime,
-    ConversationSelection,
-    IncomingMessageStoreFailure,
-    RegistrationFailed,
-    apply_delivery_ack,
-    build_send_message_context,
-    handle_friend_request_push,
-    load_conversation_list_projection,
-    login_into_runtime,
-    logout_from_runtime,
-    open_conversation_transition,
-    process_fetched_history_envelope,
-    process_friend_request_action,
-    process_incoming_message,
-    process_outgoing_message,
-    process_pending_requests,
-    process_send_friend_request,
-    register_account,
-    send_delivery_ack,
-    sync_chat_history_from_server,
-)
-from client.application import (
+from client.application.auth import login_into_runtime, logout_from_runtime
+from client.application.chat import (
     build_conversation_summaries as build_chat_conversation_summaries,
 )
-from client.application import (
+from client.application.chat import (
+    build_send_message_context,
+    process_fetched_history_envelope,
+    process_outgoing_message,
+    sync_chat_history_from_server,
+)
+from client.application.chat import (
     load_chat_history_state as load_chat_history_projection,
 )
-from client.application import (
+from client.application.chat import (
     send_message_state as orchestrate_send_message,
 )
-from client.application import (
-    sync_conversations_from_server as sync_conversation_list_state,
-)
-from client.application import (
+from client.application.chat import (
     trust_state_to_view_model as project_trust_state,
 )
-from client.application import (
+from client.application.chat import (
     trust_view_model_with_fingerprint as project_trust_with_fingerprint,
+)
+from client.application.conversation import (
+    ConversationSelection,
+    load_conversation_list_projection,
+    open_conversation_transition,
+)
+from client.application.conversation import (
+    sync_conversations_from_server as sync_conversation_list_state,
+)
+from client.application.friends import (
+    handle_friend_request_push,
+    process_friend_request_action,
+    process_pending_requests,
+    process_send_friend_request,
+)
+from client.application.register import RegistrationFailed, register_account
+from client.application.runtime import ClientRuntime
+from client.application.websocket import (
+    IncomingMessageStoreFailure,
+    apply_delivery_ack,
+    process_incoming_message,
+    send_delivery_ack,
 )
 from client.crypto.session import (
     PEER_BUNDLE_BLOCKED_MESSAGE,
