@@ -7,10 +7,8 @@ Handles all message events from screens and dispatches WebSocket pushes.
 
 from __future__ import annotations
 
-import base64
 import hashlib
 from collections import OrderedDict
-from pathlib import Path
 from typing import Any, Protocol, cast, runtime_checkable
 
 import httpx
@@ -20,7 +18,13 @@ from textual.css.query import NoMatches
 from textual.widgets import Static
 
 from client.api.client import IMClient, IMClientError
-from client.application.auth import login_into_runtime, logout_from_runtime
+from client.application.auth import (
+    build_default_login_context,
+    derive_and_set_storage_key,
+    login_into_runtime,
+    logout_from_runtime,
+    rehydrate_outbound_counters,
+)
 from client.application.chat import (
     build_conversation_summaries as build_chat_conversation_summaries,
 )
@@ -80,7 +84,6 @@ from client.crypto.session import (
 )
 from client.crypto.storage import (
     SessionState,
-    _derive_storage_key,
     keystore_exists,
     load_keystore,
     load_sessions,
@@ -93,7 +96,6 @@ from client.state.store import (
     init_store,
     reset_unread,
     save_message,
-    set_storage_key,
     sweep_expired,
     update_delivery_status,
     upsert_conversation,
@@ -237,10 +239,7 @@ class IMApp(App):
 
     @staticmethod
     def _rehydrate_outbound_counters(sessions: dict[str, SessionState]) -> dict[str, int]:
-        return {
-            conversation_id: state.next_outbound_counter
-            for conversation_id, state in sessions.items()
-        }
+        return rehydrate_outbound_counters(sessions)
 
     @staticmethod
     def _render_register_error(screen: Any, message: str) -> None:
@@ -250,13 +249,7 @@ class IMApp(App):
             log.warning("register_error_render_failed", err=str(exc))
 
     def _derive_and_set_storage_key(self, username: str, password: str) -> None:
-        keystore_path = Path.home() / ".comp3334im" / username / "keystore.json"
-        import json
-
-        keystore_data = json.loads(keystore_path.read_text())
-        salt = base64.b64decode(keystore_data["argon2_salt_b64"])
-        storage_key = _derive_storage_key(password, salt)
-        set_storage_key(storage_key)
+        derive_and_set_storage_key(username, password)
 
     @staticmethod
     def _banner_priority(code: str) -> int:
@@ -489,7 +482,7 @@ class IMApp(App):
         return cast(FriendsScreenActions, screen)
 
     def _login_context(self) -> LoginContext:
-        return LoginContext(
+        return build_default_login_context(
             server_url=self._server_url,
             verify_tls=self._verify_tls,
             ca_cert=self._ca_cert,
@@ -541,7 +534,7 @@ class IMApp(App):
             username=username,
             password=password,
             totp_code=totp_code,
-            rehydrate_outbound_counters=self._rehydrate_outbound_counters,
+            rehydrate_outbound_counters=rehydrate_outbound_counters,
         )
         if isinstance(result, LoginFailed):
             login_screen.query_one("#error", Static).update(result.message)

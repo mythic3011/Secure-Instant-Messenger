@@ -67,8 +67,8 @@ Likely modified files:
 
 ### Task 2: Login adapter flow
 
-- render `login.html`
-- prepare a Web-session-backed login adapter
+- render a thin login HTML form first
+- prepare a minimal Web login adapter without introducing browser session/state infrastructure yet
 - call `client.application.auth.login_into_runtime`
 - handle success and `LoginFailed` without duplicating auth orchestration
 
@@ -114,3 +114,9 @@ Likely modified files:
 - the next implementation slice should be a Web UI MVP adapter
 - the Web UI should consume the shared application layer, not replace it
 - first slice should stay at login + conversation list + chat send
+
+## Current Implementation Status
+
+- Task 1 is implemented: `client/web/app.py` and `client/web/routes.py` now expose `/web/login` and `/web/conversations`
+- Task 2 is partially implemented: `/web/login` now has a basic POST flow that reuses `client.application.auth.login_into_runtime`
+- the Web login path still intentionally does not provide browser session persistence, template rendering, or websocket updates
