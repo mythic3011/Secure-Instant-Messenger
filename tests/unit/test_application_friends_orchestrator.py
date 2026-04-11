@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 from typing import Any
 
 import pytest
@@ -30,6 +31,28 @@ from shared.protocol import FriendRequestPushPayload, FriendRequestStatus
 
 def _context() -> FriendsContext:
     return FriendsContext(client=None)
+
+
+def test_friends_feature_module_owns_core_public_symbols() -> None:
+    pending_module = inspect.getmodule(PendingRequestsProjection)
+    send_module = inspect.getmodule(FriendRequestSendProjection)
+    action_module = inspect.getmodule(FriendRequestActionProjection)
+    process_pending_module = inspect.getmodule(process_pending_requests)
+    process_send_module = inspect.getmodule(process_send_friend_request)
+    process_action_module = inspect.getmodule(process_friend_request_action)
+
+    assert pending_module is not None
+    assert send_module is not None
+    assert action_module is not None
+    assert process_pending_module is not None
+    assert process_send_module is not None
+    assert process_action_module is not None
+    assert pending_module.__name__ == "client.application.friends"
+    assert send_module.__name__ == "client.application.friends"
+    assert action_module.__name__ == "client.application.friends"
+    assert process_pending_module.__name__ == "client.application.friends"
+    assert process_send_module.__name__ == "client.application.friends"
+    assert process_action_module.__name__ == "client.application.friends"
 
 
 @pytest.mark.asyncio

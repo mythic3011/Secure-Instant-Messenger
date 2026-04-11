@@ -25,7 +25,7 @@ from client.application.conversation import (
     open_conversation_transition,
     sync_conversations_from_server,
 )
-from client.application.friends_orchestrator import (
+from client.application.friends import (
     FriendRequestActionProjection,
     FriendRequestSendProjection,
     PendingRequestsProjection,
