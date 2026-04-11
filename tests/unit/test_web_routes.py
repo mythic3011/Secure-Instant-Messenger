@@ -287,3 +287,58 @@ def test_web_send_message_renders_error_on_expected_failure() -> None:
 
     assert response.status_code == 400
     assert "send failed" in response.text
+
+
+def test_web_login_sessions_are_isolated_per_browser_client() -> None:
+    async def _login_into_runtime(**kwargs: Any) -> AuthenticatedSession:
+        runtime = cast(ClientRuntime, kwargs["runtime"])
+        username = cast(str, kwargs["username"])
+        runtime.username = username
+        runtime.client = cast(Any, object())
+        return AuthenticatedSession(
+            password=TEST_ACCOUNT_PASSWORD,
+            user_id=f"{username}-id",
+        )
+
+    def _adapter_factory() -> WebAdapter:
+        return WebAdapter(
+            runtime=ClientRuntime(),
+            server_url="https://example.test",
+            verify_tls=True,
+            ca_cert=None,
+            pin_sha256=None,
+            login_into_runtime_fn=_login_into_runtime,
+            login_context_factory=lambda: cast(Any, object()),
+            rehydrate_outbound_counters_fn=lambda _sessions: {},
+            load_conversation_list_projection_fn=lambda **_kwargs: _async_value(
+                ConversationListProjection(conversations=[], peer_usernames={})
+            ),
+        )
+
+    app = create_app(adapter_factory=_adapter_factory)
+    alice_client = TestClient(app)
+    bob_client = TestClient(app)
+
+    alice_login = alice_client.post(
+        "/web/login",
+        data={"username": "alice", "password": TEST_ACCOUNT_PASSWORD, "totp_code": "123456"},
+        follow_redirects=False,
+    )
+    bob_login = bob_client.post(
+        "/web/login",
+        data={"username": "bob", "password": TEST_ACCOUNT_PASSWORD, "totp_code": "123456"},
+        follow_redirects=False,
+    )
+
+    assert alice_login.status_code == 303
+    assert bob_login.status_code == 303
+
+    alice_conversations = alice_client.get("/web/conversations")
+    bob_conversations = bob_client.get("/web/conversations")
+
+    assert "Conversations for alice" in alice_conversations.text
+    assert "Conversations for bob" in bob_conversations.text
+
+
+async def _async_value(value: Any) -> Any:
+    return value

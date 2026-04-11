@@ -32,6 +32,7 @@ from client.use_cases.results import Success
 from client.use_cases.send_message import ensure_session
 
 router = APIRouter(prefix="/web", tags=["web"])
+SESSION_COOKIE_NAME = "im_web_session"
 
 
 LoginIntoRuntimeCallable = Callable[..., Awaitable[LoginFailed | AuthenticatedSession]]
@@ -113,10 +114,37 @@ def _render_login_page(*, error: str | None = None, username: str = "") -> str:
 
 
 def _web_adapter(request: Request) -> WebAdapter:
-    adapter = getattr(request.app.state, "web_adapter", None)
-    if not isinstance(adapter, WebAdapter):
+    singleton_adapter = getattr(request.app.state, "web_adapter", None)
+    if isinstance(singleton_adapter, WebAdapter):
+        return singleton_adapter
+
+    session_store = getattr(request.app.state, "web_adapter_sessions", None)
+    if session_store is None:
         raise RuntimeError("Web adapter is not configured")
+    session_id = request.cookies.get(SESSION_COOKIE_NAME)
+    if session_id is None:
+        raise RuntimeError("Web adapter session is not configured")
+    adapter = session_store.get(session_id)
+    if not isinstance(adapter, WebAdapter):
+        raise RuntimeError("Web adapter session is not configured")
     return adapter
+
+
+def _session_bound_web_adapter(request: Request) -> tuple[WebAdapter | None, str | None]:
+    singleton_adapter = getattr(request.app.state, "web_adapter", None)
+    if isinstance(singleton_adapter, WebAdapter):
+        return singleton_adapter, None
+
+    session_store = getattr(request.app.state, "web_adapter_sessions", None)
+    if session_store is None:
+        raise RuntimeError("Web adapter is not configured")
+    session_id = request.cookies.get(SESSION_COOKIE_NAME)
+    if session_id is None:
+        return None, None
+    adapter = session_store.get(session_id)
+    if not isinstance(adapter, WebAdapter):
+        return None, None
+    return adapter, session_id
 
 
 def _render_conversations_page(*, username: str, conversations: list[dict[str, Any]]) -> str:
@@ -246,7 +274,15 @@ async def login_page() -> HTMLResponse:
 
 @router.post("/login")
 async def login_submit(request: Request) -> Response:
-    adapter = _web_adapter(request)
+    adapter, session_id = _session_bound_web_adapter(request)
+    if adapter is None:
+        session_store = getattr(request.app.state, "web_adapter_sessions", None)
+        if session_store is None:
+            raise RuntimeError("Web adapter session store is not configured")
+        session_id, created_adapter = session_store.create()
+        if not isinstance(created_adapter, WebAdapter):
+            raise RuntimeError("Web adapter factory returned an invalid adapter")
+        adapter = created_adapter
     form_data = parse_qs((await request.body()).decode("utf-8"), keep_blank_values=True)
     username = form_data.get("username", [""])[0].strip()
     password = form_data.get("password", [""])[0]
@@ -271,13 +307,21 @@ async def login_submit(request: Request) -> Response:
 
     adapter.password = result.password
     adapter.user_id = result.user_id
-    return RedirectResponse(url="/web/conversations", status_code=303)
+    response = RedirectResponse(url="/web/conversations", status_code=303)
+    if session_id is not None:
+        response.set_cookie(
+            SESSION_COOKIE_NAME,
+            session_id,
+            httponly=True,
+            samesite="lax",
+        )
+    return response
 
 
 @router.get("/conversations", response_class=HTMLResponse)
 async def conversations_page(request: Request) -> Response:
-    adapter = _web_adapter(request)
-    if not adapter.runtime.username or adapter.runtime.client is None:
+    adapter, _session_id = _session_bound_web_adapter(request)
+    if adapter is None or not adapter.runtime.username or adapter.runtime.client is None:
         return RedirectResponse(url="/web/login", status_code=303)
 
     projection = await adapter.load_conversation_list_projection_fn(
@@ -301,8 +345,8 @@ async def open_conversation_page(
     peer_id: str | None = None,
     peer_username: str | None = None,
 ) -> Response:
-    adapter = _web_adapter(request)
-    if not adapter.runtime.username or adapter.runtime.client is None:
+    adapter, _session_id = _session_bound_web_adapter(request)
+    if adapter is None or not adapter.runtime.username or adapter.runtime.client is None:
         return RedirectResponse(url="/web/login", status_code=303)
     if not peer_id or not peer_username:
         return HTMLResponse(
@@ -352,8 +396,8 @@ async def send_message_page(
     request: Request,
     conversation_id: str,
 ) -> Response:
-    adapter = _web_adapter(request)
-    if not adapter.runtime.username or adapter.runtime.client is None:
+    adapter, _session_id = _session_bound_web_adapter(request)
+    if adapter is None or not adapter.runtime.username or adapter.runtime.client is None:
         return RedirectResponse(url="/web/login", status_code=303)
 
     form_data = parse_qs((await request.body()).decode("utf-8"), keep_blank_values=True)
