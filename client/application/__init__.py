@@ -37,7 +37,7 @@ from client.application.friends_orchestrator import (
     process_send_friend_request,
     send_friend_request_state,
 )
-from client.application.register_orchestrator import (
+from client.application.register import (
     RegistrationFailed,
     RegistrationSucceeded,
     register_account,

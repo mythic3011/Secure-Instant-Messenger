@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 from typing import Any, cast
 
 import httpx
@@ -12,6 +13,19 @@ from client.application.register import (
     register_account,
 )
 from tests.secrets import TEST_ACCOUNT_PASSWORD
+
+
+def test_register_feature_module_owns_public_symbols() -> None:
+    register_module = inspect.getmodule(register_account)
+    succeeded_module = inspect.getmodule(RegistrationSucceeded)
+    failed_module = inspect.getmodule(RegistrationFailed)
+
+    assert register_module is not None
+    assert succeeded_module is not None
+    assert failed_module is not None
+    assert register_module.__name__ == "client.application.register"
+    assert succeeded_module.__name__ == "client.application.register"
+    assert failed_module.__name__ == "client.application.register"
 
 
 class _FakeIdentityKeypair:
