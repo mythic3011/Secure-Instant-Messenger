@@ -40,6 +40,7 @@ Related design follow-up:
 - [Server + Infra Upgrade Design](/Users/mythic3014/Documents/project/Secure-Instant-Messenger/docs/plans/2026-04-09-server-infra-upgrade-design.md)
 - [Reverse Proxy Topology Examples](/Users/mythic3014/Documents/project/Secure-Instant-Messenger/docs/plans/2026-04-09-reverse-proxy-topology-examples.md)
 - [Client Application Layer Note](/Users/mythic3014/Documents/project/Secure-Instant-Messenger/docs/notes/client-application-layer-2026-04-11.md)
+- [Web UI MVP Application Adapter Note](/Users/mythic3014/Documents/project/Secure-Instant-Messenger/docs/notes/web-ui-mvp-application-adapter-2026-04-11.md)
 
 ## Active Track 2: Future Self-Hosted Web UI / Reverse Proxy
 
