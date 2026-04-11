@@ -3,7 +3,7 @@ from client.application.auth import (
     login_into_runtime,
     logout_from_runtime,
 )
-from client.application.chat_orchestrator import (
+from client.application.chat import (
     OutgoingMessageProjection,
     build_conversation_summaries,
     build_send_message_context,

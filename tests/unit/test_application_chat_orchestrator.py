@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import inspect
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -8,6 +9,7 @@ import pytest
 
 from client.api.client import IMClientError
 from client.application.chat import (
+    OutgoingMessageProjection,
     build_conversation_summaries,
     build_send_message_context,
     load_chat_history_state,
@@ -30,6 +32,19 @@ from client.ui.contracts import ChatHistoryResult, SendResult, UIBanner, UIScree
 from client.use_cases.results import LocalSecurityFailure, NetworkFailure
 from client.use_cases.send_message import SendMessageBlocked, SendMessageSucceeded
 from shared.protocol import FetchMessagesResponse, MessageEnvelope
+
+
+def test_chat_feature_module_owns_core_public_symbols() -> None:
+    projection_module = inspect.getmodule(OutgoingMessageProjection)
+    send_state_module = inspect.getmodule(send_message_state)
+    outgoing_module = inspect.getmodule(process_outgoing_message)
+
+    assert projection_module is not None
+    assert send_state_module is not None
+    assert outgoing_module is not None
+    assert projection_module.__name__ == "client.application.chat"
+    assert send_state_module.__name__ == "client.application.chat"
+    assert outgoing_module.__name__ == "client.application.chat"
 
 
 def _build_screen_state(
