@@ -117,6 +117,9 @@ Likely modified files:
 
 ## Current Implementation Status
 
-- Task 1 is implemented: `client/web/app.py` and `client/web/routes.py` now expose `/web/login` and `/web/conversations`
-- Task 2 is partially implemented: `/web/login` now has a basic POST flow that reuses `client.application.auth.login_into_runtime`
-- the Web login path still intentionally does not provide browser session persistence, template rendering, or websocket updates
+- Task 1 is implemented: `client/web/app.py` and `client/web/routes.py` now expose the browser adapter entrypoint and initial route surface
+- Task 2 is implemented for MVP scope: `/web/login` now has a basic POST flow that reuses `client.application.auth.login_into_runtime`
+- Task 3 is implemented for MVP scope: `/web/conversations` now requires authenticated runtime state and renders the shared conversation-list projection
+- Task 4 is implemented for MVP scope: `GET /web/conversations/{conversation_id}` now reuses shared open-conversation and chat-history read logic
+- Task 5 is implemented for MVP scope: `POST /web/conversations/{conversation_id}/messages` now reuses shared send-message orchestration
+- the current browser path still intentionally does not provide browser session persistence, template rendering, websocket updates, trust-management UI, or friend workflows

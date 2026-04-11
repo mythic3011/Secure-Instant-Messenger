@@ -624,17 +624,28 @@ Current scope:
 - `client/web/app.py`
   - constructs a dedicated FastAPI app for the browser adapter
 - `client/web/routes.py`
-  - owns the first narrow `/web/login` and `/web/conversations` route surface
+  - owns the current `/web/login`, `/web/conversations`, `/web/conversations/{conversation_id}`, and send-message POST route surface
+  - reuses `client/application/auth.py`, `conversation.py`, and `chat.py` instead of duplicating flow control
+
+Current implemented browser flow:
+
+- login form GET/POST
+- authenticated conversation list
+- open conversation detail page
+- local chat history rendering
+- send-message POST with redirect-on-success and inline error rendering on expected failure
 
 Current non-goals:
 
 - no template system yet
 - no browser session/auth flow yet
 - no websocket live update path yet
+- no browser-side trust-management UI yet
+- no friend-request browser flow yet
 
-This keeps the first browser slice intentionally thin: route existence and
-adapter ownership are now established, but application-flow reuse remains the
-next implementation step.
+This keeps the first browser slice intentionally thin: the core browser-facing
+message flow now exists, but it is still a synchronous FastAPI adapter over the
+shared application layer rather than a full browser runtime.
 
 ---
 
