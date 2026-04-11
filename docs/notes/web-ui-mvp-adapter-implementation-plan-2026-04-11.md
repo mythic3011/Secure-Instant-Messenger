@@ -122,4 +122,5 @@ Likely modified files:
 - Task 3 is implemented for MVP scope: `/web/conversations` now requires authenticated runtime state and renders the shared conversation-list projection
 - Task 4 is implemented for MVP scope: `GET /web/conversations/{conversation_id}` now reuses shared open-conversation and chat-history read logic
 - Task 5 is implemented for MVP scope: `POST /web/conversations/{conversation_id}/messages` now reuses shared send-message orchestration
-- the current browser path still intentionally does not provide browser session persistence, template rendering, websocket updates, trust-management UI, or friend workflows
+- the current browser path now uses a minimal cookie-bound in-memory session per browser client
+- the current browser path still intentionally does not provide durable browser session persistence, a production auth/session model, template rendering, websocket updates, trust-management UI, or friend workflows

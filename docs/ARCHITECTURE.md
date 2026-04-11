@@ -630,6 +630,7 @@ Current scope:
 Current implemented browser flow:
 
 - login form GET/POST
+- cookie-bound in-memory browser session isolation per client
 - authenticated conversation list
 - open conversation detail page
 - local chat history rendering
@@ -638,14 +639,18 @@ Current implemented browser flow:
 Current non-goals:
 
 - no template system yet
-- no browser session/auth flow yet
+- no durable or production-grade browser auth/session model yet
 - no websocket live update path yet
 - no browser-side trust-management UI yet
 - no friend-request browser flow yet
 
 This keeps the first browser slice intentionally thin: the core browser-facing
 message flow now exists, but it is still a synchronous FastAPI adapter over the
-shared application layer rather than a full browser runtime.
+shared application layer rather than a full browser runtime. The current
+session model is deliberately narrow: an HTTP-only cookie points to an
+in-memory adapter/runtime owned by the FastAPI process. That is enough for MVP
+browser isolation during local execution, but it is not the final browser auth
+or deployment model.
 
 ---
 
