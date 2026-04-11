@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from client.api.client import IMClientError
-from client.application.register_orchestrator import (
+from client.application.register import (
     RegistrationFailed,
     RegistrationSucceeded,
     register_account,

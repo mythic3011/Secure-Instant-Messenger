@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from client.api.client import IMClientError
-from client.application.conversation_orchestrator import (
+from client.application.conversation import (
     ConversationSelection,
     load_conversation_list_projection,
     open_conversation_transition,

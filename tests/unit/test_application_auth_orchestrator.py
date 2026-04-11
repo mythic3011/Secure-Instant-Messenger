@@ -6,7 +6,7 @@ from typing import Any, cast
 import pytest
 
 from client.api.client import IMClientError
-from client.application.auth_orchestrator import (
+from client.application.auth import (
     AuthenticatedSession,
     login_into_runtime,
     logout_from_runtime,

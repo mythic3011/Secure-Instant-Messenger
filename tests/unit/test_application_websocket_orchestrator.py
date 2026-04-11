@@ -9,7 +9,7 @@ import pytest
 
 from client.api.client import IMClientError
 from client.application.runtime import ClientRuntime
-from client.application.websocket_orchestrator import (
+from client.application.websocket import (
     ConversationRefreshProjection,
     IncomingMessageApplied,
     IncomingMessagePipelineResult,

@@ -1,4 +1,6 @@
 from client.application.websocket_orchestrator import (
+    ConversationRefreshProjection,
+    IncomingMessageApplied,
     IncomingMessagePipelineResult,
     IncomingMessageRejected,
     IncomingMessageStoreFailure,
@@ -13,6 +15,8 @@ from client.application.websocket_orchestrator import (
 )
 
 __all__ = [
+    "ConversationRefreshProjection",
+    "IncomingMessageApplied",
     "IncomingMessagePipelineResult",
     "IncomingMessageRejected",
     "IncomingMessageStoreFailure",

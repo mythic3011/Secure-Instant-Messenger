@@ -10,9 +10,9 @@ import pytest
 from textual.css.query import NoMatches
 
 from client.api.client import IMClientConnectionError, IMClientError
-from client.application.auth_orchestrator import AuthenticatedSession
-from client.application.chat_orchestrator import OutgoingMessageProjection
-from client.application.websocket_orchestrator import (
+from client.application.auth import AuthenticatedSession
+from client.application.chat import OutgoingMessageProjection
+from client.application.websocket import (
     ConversationRefreshProjection,
     IncomingMessageApplied,
     IncomingMessagePipelineResult,

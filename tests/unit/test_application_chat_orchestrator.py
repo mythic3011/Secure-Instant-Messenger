@@ -7,7 +7,7 @@ from typing import Any, cast
 import pytest
 
 from client.api.client import IMClientError
-from client.application.chat_orchestrator import (
+from client.application.chat import (
     build_conversation_summaries,
     build_send_message_context,
     load_chat_history_state,

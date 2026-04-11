@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from client.application.friends_orchestrator import (
+from client.application.friends import (
     FriendRequestActionProjection,
     FriendRequestSendProjection,
     PendingRequestsProjection,
