@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import inspect
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -31,6 +32,25 @@ from client.crypto.session import (
 )
 from client.ui.contracts import UIBanner
 from shared.protocol import MessageEnvelope
+
+
+def test_websocket_feature_module_owns_core_public_symbols() -> None:
+    pipeline_module = inspect.getmodule(IncomingMessagePipelineResult)
+    payload_module = inspect.getmodule(prepare_incoming_payload)
+    session_module = inspect.getmodule(prepare_incoming_session)
+    decrypt_module = inspect.getmodule(decrypt_incoming_message)
+    process_module = inspect.getmodule(process_incoming_message)
+
+    assert pipeline_module is not None
+    assert payload_module is not None
+    assert session_module is not None
+    assert decrypt_module is not None
+    assert process_module is not None
+    assert pipeline_module.__name__ == "client.application.websocket"
+    assert payload_module.__name__ == "client.application.websocket"
+    assert session_module.__name__ == "client.application.websocket"
+    assert decrypt_module.__name__ == "client.application.websocket"
+    assert process_module.__name__ == "client.application.websocket"
 
 
 @pytest.mark.asyncio

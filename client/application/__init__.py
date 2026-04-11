@@ -43,7 +43,9 @@ from client.application.register import (
     register_account,
 )
 from client.application.runtime import ClientRuntime
-from client.application.websocket_orchestrator import (
+from client.application.websocket import (
+    ConversationRefreshProjection,
+    IncomingMessageApplied,
     IncomingMessagePipelineResult,
     IncomingMessageRejected,
     IncomingMessageStoreFailure,
@@ -66,6 +68,8 @@ __all__ = [
     "OpenConversationTransition",
     "FriendRequestActionProjection",
     "FriendRequestSendProjection",
+    "ConversationRefreshProjection",
+    "IncomingMessageApplied",
     "IncomingMessagePipelineResult",
     "IncomingMessageRejected",
     "IncomingSessionPrepared",
