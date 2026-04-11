@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -14,6 +15,19 @@ from client.application.auth import (
 from client.application.runtime import ClientRuntime
 from client.use_cases.login import LoginContext, LoginFailed, LoginSucceeded
 from tests.secrets import TEST_ACCOUNT_PASSWORD
+
+
+def test_auth_feature_module_owns_public_symbols() -> None:
+    auth_session_module = inspect.getmodule(AuthenticatedSession)
+    login_module = inspect.getmodule(login_into_runtime)
+    logout_module = inspect.getmodule(logout_from_runtime)
+
+    assert auth_session_module is not None
+    assert login_module is not None
+    assert logout_module is not None
+    assert auth_session_module.__name__ == "client.application.auth"
+    assert login_module.__name__ == "client.application.auth"
+    assert logout_module.__name__ == "client.application.auth"
 
 
 async def _on_ws_message(_payload: dict[Any, Any]) -> None:
