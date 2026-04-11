@@ -14,13 +14,19 @@ from client.application.auth import (
     login_into_runtime,
     rehydrate_outbound_counters,
 )
+from client.application.conversation import (
+    ConversationListProjection,
+    load_conversation_list_projection,
+)
 from client.application.runtime import ClientRuntime
+from client.state.store import get_conversations, upsert_conversation
 from client.use_cases.login import LoginContext, LoginFailed
 
 router = APIRouter(prefix="/web", tags=["web"])
 
 
 LoginIntoRuntimeCallable = Callable[..., Awaitable[LoginFailed | AuthenticatedSession]]
+LoadConversationListProjectionCallable = Callable[..., Awaitable[ConversationListProjection]]
 
 
 @dataclass
@@ -36,6 +42,9 @@ class WebAdapter:
     login_context_factory: Callable[[], LoginContext] | None = None
     rehydrate_outbound_counters_fn: Callable[[dict[str, Any]], dict[str, int]] = (
         rehydrate_outbound_counters
+    )
+    load_conversation_list_projection_fn: LoadConversationListProjectionCallable = (
+        load_conversation_list_projection
     )
 
 
@@ -85,6 +94,14 @@ def _web_adapter(request: Request) -> WebAdapter:
     return adapter
 
 
+def _render_conversations_page(*, username: str, conversations: list[dict[str, Any]]) -> str:
+    items = "".join(
+        (f"<li>{conversation['peer_username']} (unread={conversation['unread_count']})</li>")
+        for conversation in conversations
+    )
+    return f"<html><body><h1>Conversations for {username}</h1><ul>{items}</ul></body></html>"
+
+
 @router.get("/login", response_class=HTMLResponse)
 async def login_page() -> HTMLResponse:
     return HTMLResponse(_render_login_page())
@@ -121,9 +138,20 @@ async def login_submit(request: Request) -> Response:
 
 
 @router.get("/conversations", response_class=HTMLResponse)
-async def conversations_page(request: Request) -> HTMLResponse:
+async def conversations_page(request: Request) -> Response:
     adapter = _web_adapter(request)
-    heading = "Conversations"
-    if adapter.runtime.username:
-        heading = f"Conversations for {adapter.runtime.username}"
-    return HTMLResponse(f"<html><body><h1>{heading}</h1></body></html>")
+    if not adapter.runtime.username or adapter.runtime.client is None:
+        return RedirectResponse(url="/web/login", status_code=303)
+
+    projection = await adapter.load_conversation_list_projection_fn(
+        runtime=adapter.runtime,
+        log_warning=lambda **_kwargs: None,
+        upsert_conversation_fn=upsert_conversation,
+        get_conversations_fn=get_conversations,
+    )
+    return HTMLResponse(
+        _render_conversations_page(
+            username=adapter.runtime.username,
+            conversations=projection.conversations,
+        )
+    )

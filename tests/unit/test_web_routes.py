@@ -5,6 +5,7 @@ from typing import Any, cast
 from fastapi.testclient import TestClient
 
 from client.application.auth import AuthenticatedSession
+from client.application.conversation import ConversationListProjection
 from client.application.runtime import ClientRuntime
 from client.use_cases.login import LoginFailed
 from client.web.app import create_app
@@ -16,13 +17,13 @@ def test_web_app_exposes_login_and_conversation_routes() -> None:
     client = TestClient(create_app())
 
     login_response = client.get("/web/login")
-    conversations_response = client.get("/web/conversations")
+    conversations_response = client.get("/web/conversations", follow_redirects=False)
 
     assert login_response.status_code == 200
     assert "Login" in login_response.text
 
-    assert conversations_response.status_code == 200
-    assert "Conversations" in conversations_response.text
+    assert conversations_response.status_code == 303
+    assert conversations_response.headers["location"] == "/web/login"
 
 
 def test_web_login_post_redirects_on_success() -> None:
@@ -87,3 +88,47 @@ def test_web_login_post_renders_error_on_expected_failure() -> None:
     assert response.status_code == 401
     assert "Login failed" in response.text
     assert adapter.runtime.username == ""
+
+
+def test_web_conversations_redirects_when_not_authenticated() -> None:
+    client = TestClient(create_app())
+
+    response = client.get("/web/conversations", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/web/login"
+
+
+def test_web_conversations_renders_projection_for_authenticated_runtime() -> None:
+    async def _load_projection(**kwargs: Any) -> ConversationListProjection:
+        runtime = cast(ClientRuntime, kwargs["runtime"])
+        assert runtime.username == "alice"
+        return ConversationListProjection(
+            conversations=[
+                {
+                    "id": "conv-1",
+                    "peer_id": "bob-id",
+                    "peer_username": "bob",
+                    "last_message_at": 123,
+                    "unread_count": 2,
+                }
+            ],
+            peer_usernames={"bob-id": "bob"},
+        )
+
+    adapter = WebAdapter(
+        runtime=ClientRuntime(username="alice", client=cast(Any, object())),
+        server_url="https://example.test",
+        verify_tls=True,
+        ca_cert=None,
+        pin_sha256=None,
+        load_conversation_list_projection_fn=_load_projection,
+    )
+    client = TestClient(create_app(adapter=adapter))
+
+    response = client.get("/web/conversations")
+
+    assert response.status_code == 200
+    assert "Conversations for alice" in response.text
+    assert "bob" in response.text
+    assert "unread=2" in response.text
