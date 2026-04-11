@@ -8,12 +8,26 @@ import pytest
 from client.api.client import IMClientError
 from client.application.conversation import (
     ConversationSelection,
+    OpenConversationRoute,
+    OpenConversationTransition,
     load_conversation_list_projection,
     open_conversation_transition,
     sync_conversations_from_server,
 )
 from client.application.runtime import ClientRuntime
 from client.use_cases.results import ServerFailure, Success
+
+
+def test_conversation_feature_module_exports_transition_types() -> None:
+    route = OpenConversationRoute(
+        conversation_id="conv-1",
+        peer_id="bob-id",
+        peer_username="bob",
+        my_user_id="alice-id",
+    )
+    transition = OpenConversationTransition(route=route, result=Success())
+
+    assert transition.route == route
 
 
 @pytest.mark.asyncio

@@ -16,9 +16,11 @@ from client.application.chat_orchestrator import (
     trust_state_to_view_model,
     trust_view_model_with_fingerprint,
 )
-from client.application.conversation_orchestrator import (
+from client.application.conversation import (
     ConversationListProjection,
     ConversationSelection,
+    OpenConversationRoute,
+    OpenConversationTransition,
     load_conversation_list_projection,
     open_conversation_transition,
     sync_conversations_from_server,
@@ -60,6 +62,8 @@ __all__ = [
     "ClientRuntime",
     "ConversationListProjection",
     "ConversationSelection",
+    "OpenConversationRoute",
+    "OpenConversationTransition",
     "FriendRequestActionProjection",
     "FriendRequestSendProjection",
     "IncomingMessagePipelineResult",
