@@ -30,8 +30,8 @@
 ┌─────────────────────────────────────────────────────────────────┐
 │                        CLIENT A                                  │
 │  ┌──────────┐   ┌───────────────┐   ┌─────────────────────┐    │
-│  │  TUI     │──▶│  Session Mgr  │──▶│  Crypto Engine      │    │
-│  │ Textual  │   │  (app.py)     │   │  X25519 ECDH        │    │
+│  │  TUI     │──▶│ Application    │──▶│  Crypto Engine      │    │
+│  │ Textual  │   │ layer + app.py │   │  X25519 ECDH        │    │
 │  └──────────┘   └───────────────┘   │  AES-256-GCM        │    │
 │                                      │  Ed25519            │    │
 │  ┌──────────────────────────────┐   │  HKDF-SHA256        │    │
@@ -522,10 +522,18 @@ project/
 │   │   └── storage.py             # Argon2id-derived storage key, AES-GCM keystore/sessions
 │   ├── api/
 │   │   └── client.py              # httpx async HTTP client + WebSocket listener
+│   ├── application/
+│   │   ├── auth.py                # login/logout orchestration
+│   │   ├── chat.py                # chat send/history/trust orchestration
+│   │   ├── conversation.py        # conversation list/open orchestration
+│   │   ├── friends.py             # friend request + push orchestration
+│   │   ├── register.py            # registration orchestration
+│   │   ├── runtime.py             # shared client runtime state
+│   │   └── websocket.py           # incoming-message pipeline + ACK orchestration
 │   ├── state/
 │   │   └── store.py               # local SQLite message store, TTL sweep
 │   └── ui/
-│       ├── app.py                 # IMApp: wires all screens + crypto + WS events
+│       ├── app.py                 # Textual adapter over client/application/*
 │       └── screens/
 │           ├── login.py
 │           ├── register.py        # TOTP QR code display
@@ -574,6 +582,29 @@ project/
     ├── TASKS.md
     └── DEPLOY.md
 ```
+
+### 11.1 Client Application Layer
+
+The client now has an explicit application layer between the Textual UI and the
+infrastructure packages.
+
+Responsibility split:
+
+- `client/ui/app.py`
+  - Textual event handling
+  - screen coordination
+  - adapter-level state updates
+- `client/application/*.py`
+  - orchestration and flow control
+  - UI-facing projections
+  - coordination across API, crypto, local state, and use-case helpers
+- `client/api/*`, `client/crypto/*`, `client/state/*`
+  - transport, cryptographic primitives, and local persistence
+
+This matters because a future browser UI should consume the same
+`client/application/*` layer rather than re-implementing login, conversation,
+chat, friendship, or incoming-message orchestration inside a second
+presentation stack.
 
 ---
 

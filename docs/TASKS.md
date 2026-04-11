@@ -38,7 +38,13 @@
 - `client/api/client.py` — httpx async HTTP client + WebSocket listener with auto-reconnect
 - `client/state/store.py` — local SQLite message store, TTL sweep
 - `client/main.py` — CLI entrypoint
-- `client/ui/app.py` — main Textual TUI app, wires all screens + crypto + WS
+- `client/ui/app.py` — Textual adapter, screen wiring, and event dispatch into the application layer
+- `client/application/auth.py` — login/logout orchestration
+- `client/application/chat.py` — chat send/history/trust orchestration
+- `client/application/conversation.py` — conversation list/open orchestration
+- `client/application/friends.py` — friend request and push orchestration
+- `client/application/register.py` — registration orchestration
+- `client/application/websocket.py` — incoming-message pipeline and delivery ACK orchestration
 - `client/ui/screens/login.py` — login form
 - `client/ui/screens/register.py` — registration form + TOTP QR code display (R2)
 - `client/ui/screens/conversations.py` — conversation list (R23/R24)
@@ -83,7 +89,7 @@
 | 8   | Peer bundle revocation / invalidation design                            | Issue #45 | Unassigned | Open        |
 | 9   | Rejected peer-bundle telemetry and operator visibility                  | Issue #46 | Unassigned | Open        |
 | 10  | Trust-boundary invariant tooling hardening                              | Issue #47 | Unassigned | Open        |
-| 11  | Client orchestration extraction for multi-UI support                    | Planned   | Unassigned | Planned     |
+| 11  | Client orchestration extraction for multi-UI support                    | Done      | Unassigned | Completed   |
 | 12  | Web UI MVP scope and contract after orchestration extraction            | Planned   | Unassigned | Planned     |
 | 13  | Reverse proxy deployment baseline with Caddy                            | Planned   | Unassigned | Planned     |
 | 14  | Nginx parity docs for self-host topology                                | Planned   | Unassigned | Planned     |
@@ -98,6 +104,10 @@ separately.
 Items `#32`, `#45`, `#46`, and `#47` are existing GitHub-tracked follow-ups.
 They stay visible here, but they are not the same execution track as the
 current client orchestration extraction or reverse-proxy planning work.
+
+Client orchestration extraction is complete. The maintained abstraction is now
+feature-scoped application modules under `client/application/`, with
+`client/ui/app.py` acting as the Textual adapter over that layer.
 
 ---
 

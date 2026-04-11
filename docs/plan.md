@@ -6,19 +6,26 @@ We want the client to support more than one UI.
 That means the next refactor target is not a Web-specific core.
 The next refactor target is a shared client orchestration layer.
 
+Current status:
+
+- completed on `2026-04-11`
+- `client/ui/app.py` now acts as a Textual adapter over feature-scoped application modules
+- shared client flow now lives under:
+  - `client/application/auth.py`
+  - `client/application/chat.py`
+  - `client/application/conversation.py`
+  - `client/application/friends.py`
+  - `client/application/register.py`
+  - `client/application/websocket.py`
+- `*_orchestrator.py` compatibility files have been removed
+- `client.application` package root is no longer a public barrel surface
+
 Current direction:
 
 - keep `client/api`, `client/crypto`, and `client/state` as infrastructure layers
-- extract orchestration out of `client/ui/app.py`
-- make Textual UI a thin adapter over shared application flow
+- keep `client/ui/app.py` thin and adapter-focused
+- keep Textual UI as a thin adapter over shared application flow
 - prepare for a future second UI without duplicating login/chat/conversation logic
-
-Recommended first implementation scope:
-
-- extract orchestration first
-- do not add Web UI yet
-- keep behavior stable
-- treat Web UI as a later adapter over the same application layer
 
 Related issues:
 
@@ -26,13 +33,13 @@ Related issues:
 
 Planned tickets:
 
-- client orchestration extraction: move `client/ui/app.py` business flow into a shared application layer
 - Web UI MVP planning: define login, conversation list, and chat scope after orchestration extraction lands
 
 Related design follow-up:
 
 - [Server + Infra Upgrade Design](/Users/mythic3014/Documents/project/Secure-Instant-Messenger/docs/plans/2026-04-09-server-infra-upgrade-design.md)
 - [Reverse Proxy Topology Examples](/Users/mythic3014/Documents/project/Secure-Instant-Messenger/docs/plans/2026-04-09-reverse-proxy-topology-examples.md)
+- [Client Application Layer Note](/Users/mythic3014/Documents/project/Secure-Instant-Messenger/docs/notes/client-application-layer-2026-04-11.md)
 
 ## Active Track 2: Future Self-Hosted Web UI / Reverse Proxy
 
@@ -94,7 +101,7 @@ Planned tickets:
 
 ## Decision Snapshot
 
-- first refactor the client orchestration layer
+- client orchestration extraction is complete
 - do not start with a Web-specific core
 - treat Web UI as a second adapter, not a replacement for the Textual client
 - keep server business refactor out of this phase
