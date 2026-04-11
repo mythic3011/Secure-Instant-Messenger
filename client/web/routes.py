@@ -14,7 +14,8 @@ from client.application.auth import (
     login_into_runtime,
     rehydrate_outbound_counters,
 )
-from client.application.chat import load_chat_history_state
+from client.application.chat import load_chat_history_state, process_outgoing_message
+from client.application.chat import send_message_state as orchestrate_send_message_state
 from client.application.conversation import (
     ConversationListProjection,
     ConversationSelection,
@@ -23,10 +24,12 @@ from client.application.conversation import (
     open_conversation_transition,
 )
 from client.application.runtime import ClientRuntime
+from client.crypto.storage import save_sessions
 from client.state.store import get_conversations, get_messages, reset_unread, upsert_conversation
 from client.ui.contracts import ChatHistoryResult, UIBanner, UIScreenState
 from client.use_cases.login import LoginContext, LoginFailed
 from client.use_cases.results import Success
+from client.use_cases.send_message import ensure_session
 
 router = APIRouter(prefix="/web", tags=["web"])
 
@@ -35,6 +38,7 @@ LoginIntoRuntimeCallable = Callable[..., Awaitable[LoginFailed | AuthenticatedSe
 LoadConversationListProjectionCallable = Callable[..., Awaitable[ConversationListProjection]]
 OpenConversationTransitionCallable = Callable[..., Awaitable[OpenConversationTransition]]
 LoadChatHistoryStateCallable = Callable[..., Awaitable[ChatHistoryResult]]
+SendMessageStateCallable = Callable[..., Awaitable[Any]]
 ScreenKind = Literal["ok", "empty", "loading", "degraded", "blocked", "error"]
 
 
@@ -60,6 +64,8 @@ class WebAdapter:
         open_conversation_transition
     )
     load_chat_history_state_fn: LoadChatHistoryStateCallable = load_chat_history_state
+    send_message_state_fn: SendMessageStateCallable | None = None
+    ttl_settings: dict[str, int | None] | None = None
 
 
 def build_default_web_adapter(
@@ -82,6 +88,10 @@ def build_default_web_adapter(
         verify_tls=adapter.verify_tls,
         ca_cert=adapter.ca_cert,
         pin_sha256=adapter.pin_sha256,
+    )
+    adapter.send_message_state_fn = lambda **kwargs: _default_send_message_state(
+        adapter,
+        **kwargs,
     )
     return adapter
 
@@ -143,9 +153,90 @@ def _render_chat_page(
     *,
     peer_username: str,
     messages: tuple[dict[str, Any], ...] | list[dict[str, Any]],
+    error: str | None = None,
 ) -> str:
+    error_html = f"<p>{error}</p>" if error else ""
     items = "".join(f"<li>{message['body']}</li>" for message in messages)
-    return f"<html><body><h1>Conversation with {peer_username}</h1><ul>{items}</ul></body></html>"
+    return (
+        "<html><body>"
+        f"<h1>Conversation with {peer_username}</h1>"
+        f"{error_html}"
+        f"<ul>{items}</ul>"
+        '<form method="post" action="">'
+        '<input name="text" />'
+        '<button type="submit">Send</button>'
+        "</form>"
+        "</body></html>"
+    )
+
+
+def _persist_sessions(adapter: WebAdapter) -> None:
+    if adapter.runtime.local_keys and adapter.password and adapter.runtime.username:
+        save_sessions(adapter.runtime.username, adapter.password, adapter.runtime.sessions)
+
+
+def _network_unavailable_banner() -> UIBanner:
+    return UIBanner(
+        code="network_unavailable",
+        severity="warning",
+        title="offline",
+        message="The server is unreachable. Retry when the connection recovers.",
+    )
+
+
+def _server_error_banner(message: str) -> UIBanner:
+    return UIBanner(
+        code="server_error",
+        severity="error",
+        title="server",
+        message=message,
+    )
+
+
+def _local_security_banner(message: str) -> UIBanner:
+    return UIBanner(
+        code="message_send_blocked",
+        severity="error",
+        title="blocked",
+        message=message,
+        persistent=True,
+        dismissible=False,
+    )
+
+
+def _map_exception_to_banner(exc: Exception) -> UIBanner:
+    detail = getattr(exc, "detail", None)
+    if isinstance(detail, str):
+        return _server_error_banner(detail)
+    return UIBanner(
+        code="message_send_failed",
+        severity="error",
+        title="Send failed",
+        message="The message could not be sent.",
+    )
+
+
+async def _default_send_message_state(adapter: WebAdapter, **kwargs: Any) -> Any:
+    ttl_settings = adapter.ttl_settings
+    if ttl_settings is None:
+        ttl_settings = {}
+        adapter.ttl_settings = ttl_settings
+    return await orchestrate_send_message_state(
+        runtime=adapter.runtime,
+        user_id=adapter.user_id,
+        peer_usernames=adapter.peer_usernames or {},
+        ttl_settings=ttl_settings,
+        persist_sessions=lambda: _persist_sessions(adapter),
+        conversation_id=kwargs["conversation_id"],
+        peer_id=kwargs["peer_id"],
+        plaintext=kwargs["plaintext"],
+        ensure_session_fn=ensure_session,
+        build_screen_state=_build_screen_state,
+        local_security_banner=_local_security_banner,
+        server_error_banner=_server_error_banner,
+        network_unavailable_banner=_network_unavailable_banner(),
+        log_warning=lambda **_log_kwargs: None,
+    )
 
 
 @router.get("/login", response_class=HTMLResponse)
@@ -253,4 +344,56 @@ async def open_conversation_page(
             peer_username=transition.route.peer_username,
             messages=history.messages,
         )
+    )
+
+
+@router.post("/conversations/{conversation_id}/messages")
+async def send_message_page(
+    request: Request,
+    conversation_id: str,
+) -> Response:
+    adapter = _web_adapter(request)
+    if not adapter.runtime.username or adapter.runtime.client is None:
+        return RedirectResponse(url="/web/login", status_code=303)
+
+    form_data = parse_qs((await request.body()).decode("utf-8"), keep_blank_values=True)
+    peer_id = form_data.get("peer_id", [""])[0].strip()
+    peer_username = form_data.get("peer_username", [""])[0].strip()
+    text = form_data.get("text", [""])[0]
+    if not peer_id or not peer_username:
+        return HTMLResponse(
+            "<html><body><h1>Conversation unavailable</h1></body></html>",
+            status_code=400,
+        )
+
+    send_message_state_fn = adapter.send_message_state_fn
+    if send_message_state_fn is None:
+        raise RuntimeError("Web adapter send-message state function is not configured")
+
+    projection = await process_outgoing_message(
+        conversation_id=conversation_id,
+        peer_id=peer_id,
+        plaintext=text,
+        current_user_id=adapter.user_id or adapter.runtime.username,
+        ttl_seconds=(adapter.ttl_settings or {}).get(conversation_id),
+        send_message_state_fn=send_message_state_fn,
+        build_screen_state=_build_screen_state,
+        map_exception_to_banner_fn=_map_exception_to_banner,
+    )
+    if projection.append_to_chat:
+        return RedirectResponse(
+            url=(
+                f"/web/conversations/{conversation_id}"
+                f"?peer_id={peer_id}&peer_username={peer_username}"
+            ),
+            status_code=303,
+        )
+
+    error = None
+    primary_banner = projection.result.state.primary_banner
+    if primary_banner is not None:
+        error = primary_banner.message
+    return HTMLResponse(
+        _render_chat_page(peer_username=peer_username, messages=(), error=error),
+        status_code=400,
     )

@@ -11,7 +11,7 @@ from client.application.conversation import (
     OpenConversationTransition,
 )
 from client.application.runtime import ClientRuntime
-from client.ui.contracts import ChatHistoryResult, UIScreenState
+from client.ui.contracts import ChatHistoryResult, SendResult, UIBanner, UIScreenState
 from client.use_cases.login import LoginFailed
 from client.use_cases.results import Success
 from client.web.app import create_app
@@ -198,3 +198,92 @@ def test_web_open_conversation_renders_history_for_authenticated_runtime() -> No
     assert recorded["open"]["selection"].conversation_id == "conv-1"
     assert recorded["open"]["selection"].peer_id == "bob-id"
     assert recorded["history"]["conversation_id"] == "conv-1"
+
+
+def test_web_send_message_redirects_when_not_authenticated() -> None:
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/web/conversations/conv-1/messages",
+        data={"peer_id": "bob-id", "peer_username": "bob", "text": "hello"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/web/login"
+
+
+def test_web_send_message_redirects_back_to_detail_on_success() -> None:
+    recorded: dict[str, Any] = {}
+
+    async def _send_message_state(**kwargs: Any) -> SendResult:
+        recorded.update(kwargs)
+        return SendResult(ok=True, state=UIScreenState(kind="ok"), sent_at=456)
+
+    adapter = WebAdapter(
+        runtime=ClientRuntime(username="alice", client=cast(Any, object())),
+        server_url="https://example.test",
+        verify_tls=True,
+        ca_cert=None,
+        pin_sha256=None,
+        user_id="alice-id",
+        send_message_state_fn=_send_message_state,
+    )
+    client = TestClient(create_app(adapter=adapter))
+
+    response = client.post(
+        "/web/conversations/conv-1/messages",
+        data={"peer_id": "bob-id", "peer_username": "bob", "text": "hello"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert (
+        response.headers["location"] == "/web/conversations/conv-1?peer_id=bob-id&peer_username=bob"
+    )
+    assert recorded["conversation_id"] == "conv-1"
+    assert recorded["peer_id"] == "bob-id"
+    assert recorded["plaintext"] == "hello"
+
+
+def test_web_send_message_renders_error_on_expected_failure() -> None:
+    async def _send_message_state(**_kwargs: Any) -> SendResult:
+        return SendResult(
+            ok=False,
+            state=UIScreenState(
+                kind="error",
+                primary_banner=UIBanner(
+                    code="server_error",
+                    severity="error",
+                    title="server",
+                    message="send failed",
+                ),
+                banners=(
+                    UIBanner(
+                        code="server_error",
+                        severity="error",
+                        title="server",
+                        message="send failed",
+                    ),
+                ),
+            ),
+        )
+
+    adapter = WebAdapter(
+        runtime=ClientRuntime(username="alice", client=cast(Any, object())),
+        server_url="https://example.test",
+        verify_tls=True,
+        ca_cert=None,
+        pin_sha256=None,
+        user_id="alice-id",
+        send_message_state_fn=_send_message_state,
+    )
+    client = TestClient(create_app(adapter=adapter))
+
+    response = client.post(
+        "/web/conversations/conv-1/messages",
+        data={"peer_id": "bob-id", "peer_username": "bob", "text": "hello"},
+    )
+
+    assert response.status_code == 400
+    assert "send failed" in response.text
