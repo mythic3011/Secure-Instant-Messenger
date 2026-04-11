@@ -90,7 +90,7 @@
 | 9   | Rejected peer-bundle telemetry and operator visibility                  | Issue #46 | Unassigned | Open        |
 | 10  | Trust-boundary invariant tooling hardening                              | Issue #47 | Unassigned | Open        |
 | 11  | Client orchestration extraction for multi-UI support                    | Done      | Unassigned | Completed   |
-| 12  | Web UI MVP scope and contract after orchestration extraction            | Planned   | Unassigned | Planned     |
+| 12  | Web UI MVP scope and contract after orchestration extraction            | Planned   | Unassigned | In progress |
 | 13  | Reverse proxy deployment baseline with Caddy                            | Planned   | Unassigned | Planned     |
 | 14  | Nginx parity docs for self-host topology                                | Planned   | Unassigned | Planned     |
 | 15  | Proxy-aware backend review for forwarded headers and WebSockets         | Planned   | Unassigned | Planned     |

@@ -488,7 +488,7 @@ Constant-time dummy Argon2id hash on unknown username to prevent timing attacks.
 
 ```
 Server:  FastAPI + aiosqlite (SQLite WAL) + uvicorn
-Client:  Textual TUI + httpx (async HTTP/WS)
+Client:  Textual TUI + FastAPI Web adapter + httpx (async HTTP/WS)
 Crypto:  cryptography (PyCA) + argon2-cffi + pyotp + qrcode
 Deploy:  Docker Compose (one command) + uv for local dev
 ```
@@ -532,6 +532,9 @@ project/
 │   │   └── websocket.py           # incoming-message pipeline + ACK orchestration
 │   ├── state/
 │   │   └── store.py               # local SQLite message store, TTL sweep
+│   ├── web/
+│   │   ├── app.py                 # FastAPI Web MVP entrypoint
+│   │   └── routes.py              # first browser route surface under /web/*
 │   └── ui/
 │       ├── app.py                 # Textual adapter over client/application/*
 │       └── screens/
@@ -557,11 +560,16 @@ project/
 │   │   └── test_replay_attack.py  # replay, ciphertext tampering, session key
 │   └── secrets.py                 # shared test-only placeholder values
 ├── scripts/
-│   ├── bootstrap-env.sh           # auto-generates .env.local + TLS cert
-│   ├── bootstrap-env.bat          # Windows bootstrap entrypoint
-│   ├── bootstrap_env.py           # bootstrap helper for .env.local values
-│   ├── run-server.sh/.bat         # direct local server helper
-│   ├── run-client.sh/.bat         # direct local client helper
+│   ├── install/
+│   │   ├── bootstrap-env.sh       # project-local bootstrap
+│   │   ├── bootstrap-env.bat      # Windows project-local bootstrap
+│   │   └── ...                    # install/prereq helpers
+│   ├── launch/
+│   │   ├── run-server.sh/.bat     # direct local server helper
+│   │   ├── run-client.sh/.bat     # direct local client helper
+│   │   └── check-server-health.sh # launcher-internal health probe shim
+│   ├── lib/
+│   │   └── ...                    # shared Python helpers for install/launch
 │   ├── install-git-hooks.sh       # repo-owned git hook installer
 │   ├── git-hooks/pre-commit       # pre-commit hook wrapper
 │   └── seed.py                    # seeds alice/bob/charlie/dave with friendships + messages
@@ -605,6 +613,28 @@ This matters because a future browser UI should consume the same
 `client/application/*` layer rather than re-implementing login, conversation,
 chat, friendship, or incoming-message orchestration inside a second
 presentation stack.
+
+### 11.2 Web Adapter MVP Status
+
+The repository now includes a first browser-facing adapter entry under
+`client/web/*`.
+
+Current scope:
+
+- `client/web/app.py`
+  - constructs a dedicated FastAPI app for the browser adapter
+- `client/web/routes.py`
+  - owns the first narrow `/web/login` and `/web/conversations` route surface
+
+Current non-goals:
+
+- no template system yet
+- no browser session/auth flow yet
+- no websocket live update path yet
+
+This keeps the first browser slice intentionally thin: route existence and
+adapter ownership are now established, but application-flow reuse remains the
+next implementation step.
 
 ---
 
