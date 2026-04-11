@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Request
@@ -14,19 +14,28 @@ from client.application.auth import (
     login_into_runtime,
     rehydrate_outbound_counters,
 )
+from client.application.chat import load_chat_history_state
 from client.application.conversation import (
     ConversationListProjection,
+    ConversationSelection,
+    OpenConversationTransition,
     load_conversation_list_projection,
+    open_conversation_transition,
 )
 from client.application.runtime import ClientRuntime
-from client.state.store import get_conversations, upsert_conversation
+from client.state.store import get_conversations, get_messages, reset_unread, upsert_conversation
+from client.ui.contracts import ChatHistoryResult, UIBanner, UIScreenState
 from client.use_cases.login import LoginContext, LoginFailed
+from client.use_cases.results import Success
 
 router = APIRouter(prefix="/web", tags=["web"])
 
 
 LoginIntoRuntimeCallable = Callable[..., Awaitable[LoginFailed | AuthenticatedSession]]
 LoadConversationListProjectionCallable = Callable[..., Awaitable[ConversationListProjection]]
+OpenConversationTransitionCallable = Callable[..., Awaitable[OpenConversationTransition]]
+LoadChatHistoryStateCallable = Callable[..., Awaitable[ChatHistoryResult]]
+ScreenKind = Literal["ok", "empty", "loading", "degraded", "blocked", "error"]
 
 
 @dataclass
@@ -38,6 +47,7 @@ class WebAdapter:
     pin_sha256: str | None
     password: str | None = None
     user_id: str | None = None
+    peer_usernames: dict[str, str] | None = None
     login_into_runtime_fn: LoginIntoRuntimeCallable = login_into_runtime
     login_context_factory: Callable[[], LoginContext] | None = None
     rehydrate_outbound_counters_fn: Callable[[dict[str, Any]], dict[str, int]] = (
@@ -46,6 +56,10 @@ class WebAdapter:
     load_conversation_list_projection_fn: LoadConversationListProjectionCallable = (
         load_conversation_list_projection
     )
+    open_conversation_transition_fn: OpenConversationTransitionCallable = (
+        open_conversation_transition
+    )
+    load_chat_history_state_fn: LoadChatHistoryStateCallable = load_chat_history_state
 
 
 def build_default_web_adapter(
@@ -61,6 +75,7 @@ def build_default_web_adapter(
         verify_tls=verify_tls,
         ca_cert=ca_cert,
         pin_sha256=pin_sha256,
+        peer_usernames={},
     )
     adapter.login_context_factory = lambda: build_default_login_context(
         server_url=adapter.server_url,
@@ -100,6 +115,37 @@ def _render_conversations_page(*, username: str, conversations: list[dict[str, A
         for conversation in conversations
     )
     return f"<html><body><h1>Conversations for {username}</h1><ul>{items}</ul></body></html>"
+
+
+def _local_history_unavailable_banner() -> UIBanner:
+    return UIBanner(
+        code="local_history_unavailable",
+        severity="warning",
+        title="history",
+        message="Local history unavailable",
+    )
+
+
+def _build_screen_state(
+    kind: ScreenKind,
+    *banners: UIBanner,
+    disabled_actions: tuple[str, ...] = (),
+) -> UIScreenState:
+    return UIScreenState(
+        kind=kind,
+        banners=banners,
+        primary_banner=banners[0] if banners else None,
+        disabled_actions=disabled_actions,
+    )
+
+
+def _render_chat_page(
+    *,
+    peer_username: str,
+    messages: tuple[dict[str, Any], ...] | list[dict[str, Any]],
+) -> str:
+    items = "".join(f"<li>{message['body']}</li>" for message in messages)
+    return f"<html><body><h1>Conversation with {peer_username}</h1><ul>{items}</ul></body></html>"
 
 
 @router.get("/login", response_class=HTMLResponse)
@@ -153,5 +199,58 @@ async def conversations_page(request: Request) -> Response:
         _render_conversations_page(
             username=adapter.runtime.username,
             conversations=projection.conversations,
+        )
+    )
+
+
+@router.get("/conversations/{conversation_id}", response_class=HTMLResponse)
+async def open_conversation_page(
+    request: Request,
+    conversation_id: str,
+    peer_id: str | None = None,
+    peer_username: str | None = None,
+) -> Response:
+    adapter = _web_adapter(request)
+    if not adapter.runtime.username or adapter.runtime.client is None:
+        return RedirectResponse(url="/web/login", status_code=303)
+    if not peer_id or not peer_username:
+        return HTMLResponse(
+            "<html><body><h1>Conversation unavailable</h1></body></html>",
+            status_code=400,
+        )
+
+    peer_usernames = adapter.peer_usernames
+    if peer_usernames is None:
+        peer_usernames = {}
+        adapter.peer_usernames = peer_usernames
+
+    transition = await adapter.open_conversation_transition_fn(
+        runtime=adapter.runtime,
+        user_id=adapter.user_id,
+        peer_usernames=peer_usernames,
+        selection=ConversationSelection(
+            conversation_id=conversation_id,
+            peer_id=peer_id,
+            peer_username=peer_username,
+        ),
+        reset_unread_fn=reset_unread,
+    )
+    if transition.result != Success():
+        return HTMLResponse(
+            "<html><body><h1>Conversation unavailable</h1></body></html>",
+            status_code=409,
+        )
+
+    history = await adapter.load_chat_history_state_fn(
+        conversation_id=conversation_id,
+        build_screen_state=_build_screen_state,
+        local_history_unavailable_banner=_local_history_unavailable_banner(),
+        log_warning=lambda **_kwargs: None,
+        get_messages_fn=get_messages,
+    )
+    return HTMLResponse(
+        _render_chat_page(
+            peer_username=transition.route.peer_username,
+            messages=history.messages,
         )
     )

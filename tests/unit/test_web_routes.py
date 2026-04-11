@@ -5,9 +5,15 @@ from typing import Any, cast
 from fastapi.testclient import TestClient
 
 from client.application.auth import AuthenticatedSession
-from client.application.conversation import ConversationListProjection
+from client.application.conversation import (
+    ConversationListProjection,
+    OpenConversationRoute,
+    OpenConversationTransition,
+)
 from client.application.runtime import ClientRuntime
+from client.ui.contracts import ChatHistoryResult, UIScreenState
 from client.use_cases.login import LoginFailed
+from client.use_cases.results import Success
 from client.web.app import create_app
 from client.web.routes import WebAdapter
 from tests.secrets import TEST_ACCOUNT_PASSWORD
@@ -132,3 +138,63 @@ def test_web_conversations_renders_projection_for_authenticated_runtime() -> Non
     assert "Conversations for alice" in response.text
     assert "bob" in response.text
     assert "unread=2" in response.text
+
+
+def test_web_open_conversation_redirects_when_not_authenticated() -> None:
+    client = TestClient(create_app())
+
+    response = client.get("/web/conversations/conv-1", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/web/login"
+
+
+def test_web_open_conversation_renders_history_for_authenticated_runtime() -> None:
+    recorded: dict[str, Any] = {}
+
+    async def _open_conversation_transition(**kwargs: Any) -> OpenConversationTransition:
+        recorded["open"] = kwargs
+        return OpenConversationTransition(
+            route=OpenConversationRoute(
+                conversation_id="conv-1",
+                peer_id="bob-id",
+                peer_username="bob",
+                my_user_id="alice-id",
+            ),
+            result=Success(),
+        )
+
+    async def _load_chat_history_state(**kwargs: Any) -> ChatHistoryResult:
+        recorded["history"] = kwargs
+        return ChatHistoryResult(
+            state=UIScreenState(kind="ok"),
+            messages=(
+                {
+                    "author_id": "bob-id",
+                    "body": "hello",
+                    "sent_at": 123,
+                },
+            ),
+        )
+
+    adapter = WebAdapter(
+        runtime=ClientRuntime(username="alice", client=cast(Any, object())),
+        server_url="https://example.test",
+        verify_tls=True,
+        ca_cert=None,
+        pin_sha256=None,
+        user_id="alice-id",
+        peer_usernames={"bob-id": "bob"},
+        open_conversation_transition_fn=_open_conversation_transition,
+        load_chat_history_state_fn=_load_chat_history_state,
+    )
+    client = TestClient(create_app(adapter=adapter))
+
+    response = client.get("/web/conversations/conv-1?peer_id=bob-id&peer_username=bob")
+
+    assert response.status_code == 200
+    assert "Conversation with bob" in response.text
+    assert "hello" in response.text
+    assert recorded["open"]["selection"].conversation_id == "conv-1"
+    assert recorded["open"]["selection"].peer_id == "bob-id"
+    assert recorded["history"]["conversation_id"] == "conv-1"
