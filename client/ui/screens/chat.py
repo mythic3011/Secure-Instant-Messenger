@@ -192,26 +192,41 @@ class ChatScreen(Screen):
         align-horizontal: center;
     }
     #input_row {
-        height: 3;
+        /* One cell for the separator and three for the bordered controls. */
+        height: 4;
         background: __SURFACE__;
-        border-top: solid #1a1a3e;
+        border-top: solid __TEXT_SUBTLE__;
     }
     #msg_input {
         width: 1fr;
-        border: tall #1a1a3e;
+        min-width: 12;
+        height: 3;
+        border: tall __TEXT_SUBTLE__;
         background: __SURFACE_ALT__;
         color: #e0e0ff;
     }
-    #msg_input:focus { border: tall __ACCENT__; }
+    #msg_input:focus { border: double __ACCENT__; }
+    #input_row Button {
+        width: 8;
+        min-width: 8;
+        height: 3;
+        margin: 0;
+        padding: 0 0;
+        border: tall __TEXT_SUBTLE__;
+    }
+    #input_row Button:focus {
+        border: double __ACCENT_ALT__;
+        text-style: bold underline;
+    }
     #btn_send {
         background: __ACCENT__;
         color: #000000;
         text-style: bold;
     }
-    #btn_settings {
+    #input_row #btn_settings {
+        width: 12;
         background: __SURFACE__;
         color: __ACCENT_ALT__;
-        border: tall #1a1a3e;
     }
     """.replace("__APP_BACKGROUND__", Theme.APP_BACKGROUND)
         .replace("__SURFACE__", Theme.SURFACE)
@@ -219,6 +234,7 @@ class ChatScreen(Screen):
         .replace("__ACCENT__", Theme.ACCENT)
         .replace("__SURFACE_ALT__", Theme.SURFACE_ALT)
         .replace("__ACCENT_ALT__", Theme.ACCENT_ALT)
+        .replace("__TEXT_SUBTLE__", Theme.TEXT_SUBTLE)
     )
 
     class SendMessage(Message):
@@ -270,8 +286,8 @@ class ChatScreen(Screen):
         with Horizontal(id="input_row"):
             yield Input(placeholder="Type a message…", id="msg_input")
             yield Button("Send", variant="primary", id="btn_send")
-            yield Button("⚙", id="btn_settings", tooltip="Fingerprint / TTL")
-            yield Button("✕", id="btn_back", tooltip="Back")
+            yield Button("Settings", id="btn_settings", tooltip="Fingerprint / TTL")
+            yield Button("Back", id="btn_back")
 
     def on_mount(self) -> None:
         self.title = f"Chat — {self.peer_username}"

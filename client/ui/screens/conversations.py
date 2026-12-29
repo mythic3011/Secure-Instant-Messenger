@@ -67,7 +67,8 @@ class ConversationListScreen(Screen):
         background: $surface;
     }
     #header {
-        height: 4;
+        height: auto;
+        min-height: 4;
         background: #0d1324;
         border-bottom: solid #14304f;
         color: #7dd3fc;
@@ -76,7 +77,8 @@ class ConversationListScreen(Screen):
         padding: 0 2 0 3;
     }
     #hero {
-        height: 4;
+        height: auto;
+        min-height: 5;
         margin: 1 2 1 2;
         padding: 0 2;
         background: #101826;
@@ -143,7 +145,7 @@ class ConversationListScreen(Screen):
         content-align: center middle;
     }
     #toolbar {
-        height: 3;
+        height: 4;
         margin-top: 1;
         background: #0d1324;
         border-top: solid #14304f;

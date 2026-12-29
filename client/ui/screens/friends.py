@@ -56,7 +56,7 @@ class FriendsScreen(Screen):
         padding: 0 2 0 3;
     }
     #hero {
-        height: 4;
+        height: auto;
         margin: 1 2;
         padding: 0 2;
         background: #101826;
@@ -108,8 +108,8 @@ class FriendsScreen(Screen):
         text-style: bold;
     }
     #add_row {
-        height: 3;
-        margin: 1 2 0 2;
+        height: 5;
+        margin: 0 2;
         background: #0d1324;
         border: round #1a2742;
     }
@@ -128,8 +128,7 @@ class FriendsScreen(Screen):
     }
     #btn_add:hover { background: #7dd3fc; }
     #toolbar {
-        height: 3;
-        margin-top: 1;
+        height: 4;
         background: #0d1324;
         border-top: solid #14304f;
     }
@@ -215,7 +214,9 @@ class FriendsScreen(Screen):
         empty_state = "" if requests else self.render_empty_state()
         try:
             self.query_one("#pending_summary", Static).update(summary)
-            self.query_one("#pending_empty", Static).update(empty_state)
+            empty = self.query_one("#pending_empty", Static)
+            empty.update(empty_state)
+            empty.display = not requests
         except NoMatches:
             return
 
